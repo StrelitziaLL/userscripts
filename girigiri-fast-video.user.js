@@ -1,20 +1,27 @@
 // ==UserScript==
 // @name         GiriGiri (Faster Video Loading)
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-fast-video.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-fast-video.user.js
-// @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads the next pieces in parallel ahead of time (and splits big pieces into 1 MB parts) and hands them to the player from memory.
+// @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
-/* How it works
+/* 1.1 changes:
+   - Up to 32 downloads at once (was 6).
+   - Fetches 3 minutes of video ahead of the player (was 8 pieces, at most
+     1 minute). That uses roughly 50-100 MB of memory while watching.
+   - The next minute is fetched first and the rest after, so the extra
+     downloads don't slow down the start of a video.
+
+   How it works
    The site's player (hls.js) asks for the video one segment (a 1-10 second
    .ts file) at a time and waits for each before asking for the next, so most
    of the time is spent waiting on the server, not downloading. When the player
-   asks for a segment, this script also starts downloading the next few in
+   asks for a segment, this script also starts downloading the next 3 minutes in
    parallel. When the player gets to them they are already in memory.
    Only segments listed in a playlist the player loaded are touched, and if a
    download fails the player just loads that segment itself as usual. */
@@ -23,9 +30,10 @@
   'use strict';
 
   const DEBUG = false;          // true = log what is downloaded to the console
-  const MAX_CONNECTIONS = 6;    // downloads running at the same time
-  const AHEAD_SEGMENTS = 8;     // how many segments to fetch ahead of the player
-  const AHEAD_SECONDS = 60;     // ...but no more than this much video ahead
+  const MAX_CONNECTIONS = 32;   // downloads running at the same time
+  const AHEAD_SEGMENTS = 200;   // most segments to fetch ahead of the player
+  const AHEAD_SECONDS = 180;    // how much video to fetch ahead of the player
+  const FIRST_SECONDS = 60;     // fetch this much first, then the rest (faster start)
   const CHUNK = 1024 * 1024;    // split segments bigger than this into parallel parts
   const MAX_PLAYLISTS = 4;      // episodes remembered at once
   const VIDEO_HOST = /(^|\.)girigirilove\.com$/i;
@@ -166,6 +174,8 @@
     entry.headers = new Promise((r) => { entry.answered = r; });
     entry.promise = download(entry, url, urgent).then((buf) => {
       stats.bytes += buf.byteLength;
+      entry.done = true;
+      if (lastUrl) setTimeout(() => prefetchAfter(lastUrl), 0);   // maybe start the next batch
       log('downloaded', url.split('/').slice(-2).join('/'), (buf.byteLength / 1024 | 0) + ' KB');
       return buf;
     });
@@ -187,19 +197,27 @@
 
   // Start downloading the segments after `url`, and let go of ones that
   // are no longer ahead of the player (after a seek, or another episode).
+  // The first minute ahead is fetched first; the rest of the 3 minutes only
+  // starts once that is all in, so far-ahead pieces never slow down the start.
+  let lastUrl = null;
   function prefetchAfter(url) {
     const info = segInfo.get(url);
     if (!info) return;
+    lastUrl = url;
     const { list, i } = info;
     list.used = Date.now();
     const keep = new Set([url]);
     let secs = 0;
+    let firstPartDone = true;
     for (let j = i + 1; j < list.segs.length && j <= i + AHEAD_SEGMENTS && secs < AHEAD_SECONDS; j++) {
       const s = list.segs[j];
-      secs += s.dur;
       if (!s.ok) break;
+      const far = secs >= FIRST_SECONDS;
+      secs += s.dur;
       keep.add(s.url);
-      if (!cache.has(s.url)) { getSegment(s.url, false); stats.prefetched++; }
+      const entry = cache.get(s.url);
+      if (!far && !(entry && entry.done)) firstPartDone = false;
+      if (!entry && (!far || firstPartDone)) { getSegment(s.url, false); stats.prefetched++; }
     }
     for (const [u, entry] of cache) {
       const stale = entry.list && entry.list !== list && Date.now() - entry.list.used > 30000;
