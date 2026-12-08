@@ -11,6 +11,7 @@ installed and it will offer to install it; after that it updates itself from thi
 | GiriGiri (Ad & Popup Blocker) | Blocks pop-unders, redirect ads and outside ad scripts on ani.girigirilove.com | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-adblock.user.js) |
 | GiriGiri (Region Check Blocker) | Skips the region redirect on ani.girigirilove.com | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-region-check-blocker.user.js) |
 | GiriGiri (Open in Same Tab) | GiriGiri links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-same-tab.user.js) |
+| GiriGiri (Faster Video Loading) | Videos on ani.girigirilove.com buffer faster: downloads the next pieces of the video in parallel, like Bilibili Thread Ripper | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-fast-video.user.js) |
 
 ## Releasing a change
 
