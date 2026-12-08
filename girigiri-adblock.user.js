@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Ad & Popup Blocker)
 // @namespace    linze.userscripts
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-adblock.user.js
 // @description  Blocks the pop-under / redirect ads on ani.girigirilove.com: empties the ad config file, refuses any script or iframe from outside the site, and stops pop-up windows and click hijacks.
@@ -10,7 +10,11 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.2 changes:
+/* 1.3 changes:
+   - Also hides the "返回舊版" (old site) and "聯盟" (forum) links in the
+     header. The site lists them with its sponsored links.
+
+   1.2 changes:
    - Console logging is off by default (set DEBUG to true to see what was blocked).
    - The list of blocked items is capped, so it can't keep growing during a long
      binge session.
@@ -159,7 +163,7 @@
   const css = `
     .banner-ads,
     section[class*="banner-ad"],
-    a[rel~="sponsored"]:not([href*="girigirilove.com"]) {
+    a[rel~="sponsored"] {
       display: none !important;
     }`;
   const addStyle = () => {
