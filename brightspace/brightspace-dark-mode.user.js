@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.5
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
+// @version      1.6
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
 // @match        https://brightspace.nyu.edu/*
 // @run-at       document-start

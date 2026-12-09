@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         GiriGiri (Faster Video Loading)
 // @namespace    linze.userscripts
-// @version      1.1
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-fast-video.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-fast-video.user.js
+// @version      1.2
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start

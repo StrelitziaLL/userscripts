@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         GiriGiri (Region Check Blocker)
 // @namespace    linze.userscripts
-// @version      3.0
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-region-check-blocker.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-region-check-blocker.user.js
+// @version      3.1
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-region-check-blocker.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-region-check-blocker.user.js
 // @description  ani.girigirilove.com asks cloudflare.com/cdn-cgi/trace for your country and redirects US / JP / Europe visitors to 502.girigirilove.com. This fakes that lookup AND cancels the redirect, so it works even if the script starts a little late.
 // @match        *://ani.girigirilove.com/*
 // @match        *://502.girigirilove.com/*

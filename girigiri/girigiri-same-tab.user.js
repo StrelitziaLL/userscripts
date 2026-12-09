@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         GiriGiri (Open in Same Tab)
 // @namespace    linze.userscripts
-// @version      1.1
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-same-tab.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-same-tab.user.js
+// @version      1.2
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js
 // @description  Makes links to ani.girigirilove.com pages (the "Start Watching" button, episode buttons, etc.) open in the current tab instead of a new one. Ctrl/Cmd/Shift/middle-click still open a new tab if you want one. Outside sites keep opening in a new tab.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start

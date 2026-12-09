@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         GiriGiri (Ad & Popup Blocker)
 // @namespace    linze.userscripts
-// @version      1.3
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-adblock.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri-adblock.user.js
+// @version      1.4
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
 // @description  Blocks the pop-under / redirect ads on ani.girigirilove.com: empties the ad config file, refuses any script or iframe from outside the site, and stops pop-up windows and click hijacks.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start

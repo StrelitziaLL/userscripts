@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Bilibili: follow Chrome dark mode
 // @namespace    bilibili-follow-dark-mode
-// @version      1.0
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili-dark-mode.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili-dark-mode.user.js
+// @version      1.1
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
 // @description  Turns on Bilibili's own dark mode when Chrome is dark, and light mode when Chrome is light.
 // @match        *://*.bilibili.com/*
 // @run-at       document-start

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Bilibili: open in same tab
-// @version      1.1
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili-same-tab.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili-same-tab.user.js
+// @version      1.2
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js
 // @description  Bilibili links and pop-ups open in the current tab instead of a new one. Ctrl/Cmd/Shift/Alt-click and middle-click still open a new tab. Links to other sites, downloads and login/share pop-ups are left alone.
 // @match        *://*.bilibili.com/*
 // @run-at       document-start

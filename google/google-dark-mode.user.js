@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.4
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google-dark-mode.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google-dark-mode.user.js
+// @version      2.5
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
 // @match        https://mail.google.com/*
 // @match        https://chat.google.com/*
