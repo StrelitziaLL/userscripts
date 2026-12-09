@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -21,6 +21,9 @@
 // @connect      desire2learn.com
 // @connect      d2l.my.site.com
 // ==/UserScript==
+
+/* 1.1: the NYU logo keeps its normal NYU violet (was shown inverted, light pink).
+   Dark Reader leaves pictures alone, so the logo is simply not touched. */
 
 /* How it reaches everything:
    Most of Brightspace (the navigation bar, cards, menus, dropdowns, dialogs, lists)
@@ -162,8 +165,6 @@ img, video {
   const FIX = {
     url: [location.hostname],
     invert: [
-      '.d2l-navigation-link-image-container',        // the NYU logo in the top bar
-      '.d2l-labs-navigation-link-image-container',   // (newer version of the top bar)
       '.d2l-iframe-loading-container',
     ],
     css: CSS,
