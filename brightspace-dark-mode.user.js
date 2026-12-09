@@ -1,0 +1,269 @@
+// ==UserScript==
+// @name         NYU Brightspace Dark Mode
+// @namespace    linze.brightspace-dark
+// @version      1.0
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
+// @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
+// @match        https://brightspace.nyu.edu/*
+// @run-at       document-start
+// @inject-into  page
+// @require      https://cdn.jsdelivr.net/npm/darkreader@4.9.135/darkreader.js#sha256=6bc5cb7bc3dd4014902a73898cfad95e07474755d64abbfe9e7bac02c2f59937
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
+// @connect      brightspace.com
+// @connect      brightspace.nyu.edu
+// @connect      d2l.com
+// @connect      desire2learn.com
+// @connect      d2l.my.site.com
+// ==/UserScript==
+
+/* How it reaches everything:
+   Most of Brightspace (the navigation bar, cards, menus, dropdowns, dialogs, lists)
+   is built from web components, each drawing itself inside its own "shadow DOM"
+   that ordinary page styles can't reach. Dark Reader walks into every open shadow
+   root, recolours the styles inside it (including the shared style sheets the
+   components adopt) and watches for new ones as they appear.
+
+   @inject-into page on purpose: in the page itself Dark Reader can ask the browser
+   when each web component gets defined, so new menus and cards turn dark the
+   moment they draw. From the extension's separate "content" world it could only
+   check now and then. (Brightspace's security policy allows this.)
+
+   No @noframes on purpose: course files, quizzes and the text editor open inside
+   embedded frames on brightspace.nyu.edu, so the script has to run there too. */
+
+(function () {
+  'use strict';
+
+  const log = (...a) => console.info('[Brightspace Dark Mode]', location.pathname.slice(0, 30), ...a);
+  const DR = window.DarkReader;
+  if (!DR) { log('Dark Reader library did not load'); return; }
+
+  const isTop = window.top === window.self;
+
+  /* ---------------- look ---------------- */
+
+  const THEME = {
+    brightness: 100,
+    contrast: 100,
+    sepia: 0,
+    darkSchemeBackgroundColor: '#1c1d21',
+    darkSchemeTextColor: '#e6e6e6',
+  };
+
+  /* Fixes for Brightspace's components. Most come from Dark Reader's own fixes for
+     D2L Brightspace sites (which the library doesn't carry built in); ":host" rules
+     are put inside every component's shadow DOM. */
+  const CSS = `
+:host {
+    --d2l-border-color: var(--darkreader-bg--d2l-color-gypsum) !important;
+    --d2l-button-icon-background-color-hover: var(--darkreader-bg--d2l-color-gypsum) !important;
+    --d2l-color-ferrite: var(--darkreader-neutral-text) !important;
+    --d2l-color-sylvite: var(--darkreader-bg--d2l-color-sylvite) !important;
+    --d2l-dropdown-background-color: var(--darkreader-neutral-background) !important;
+    --d2l-dropdown-border-color: var(--darkreader-border--d2l-color-mica) !important;
+    --d2l-input-backgroud-color: var(--darkreader-neutral-background) !important;
+    --d2l-input-background-color: var(--darkreader-neutral-background) !important;
+    --d2l-list-item-content-text-color: var(--darkreader-neutral-text) !important;
+    --d2l-menu-background-color: var(--darkreader-neutral-background) !important;
+    --d2l-menu-background-color-hover: var(--darkreader-bg--d2l-color-gypsum) !important;
+    --d2l-menu-border-color: var(--darkreader-bg--d2l-color-gypsum) !important;
+    --d2l-tabs-background-color: var(--darkreader-neutral-background) !important;
+    --d2l-tooltip-background-color: var(--darkreader-neutral-background) !important;
+    --d2l-tooltip-border-color: var(--darkreader-bg--d2l-color-gypsum) !important;
+}
+:host([_floating]) .d2l-floating-buttons-container {
+    background-color: var(--darkreader-neutral-background) !important;
+    border-top-color: var(--darkreader-border--d2l-color-mica) !important;
+    opacity: 0.88 !important;
+}
+d2l-card,
+.d2l-card-link-container,
+.d2l-card-footer {
+    background: var(--darkreader-neutral-background) !important;
+    border-color: var(--darkreader-border--d2l-color-gypsum) !important;
+}
+d2l-dropdown-content > div,
+d2l-menu-item,
+.d2l-dialog-outer,
+d2l-list-item-generic-layout,
+.d2l-navigation-s-menu-item-root {
+    background-color: var(--darkreader-neutral-background) !important;
+}
+d2l-empty-state-simple {
+    border-color: var(--darkreader-bg--d2l-color-gypsum) !important;
+}
+.d2l-button-filter > ul > li > a.vui-button {
+    border-color: var(--darkreader-border--d2l-color-mica) !important;
+}
+.d2l-label-text:has(.d2l-button-subtle-content):hover,
+.d2l-label-text:has(.d2l-button-subtle-content):focus,
+.d2l-label-text:has(.d2l-button-subtle-content):active {
+    background-color: var(--darkreader-bg--d2l-color-gypsum) !important;
+}
+.d2l-navigation-centerer {
+    color: inherit !important;
+}
+.d2l-tabs-layout {
+    border-color: var(--darkreader-border--d2l-color-gypsum) !important;
+}
+.d2l-input,
+.d2l-calendar-date,
+.d2l-htmleditor-container {
+    background-color: var(--darkreader-neutral-background) !important;
+}
+.d2l-collapsible-panel {
+    border: 1px solid var(--darkreader-border--d2l-color-mica) !important;
+    border-radius: 0.4rem !important;
+}
+.d2l-collapsible-panel-divider {
+    border-bottom: 1px solid var(--darkreader-border--d2l-color-mica) !important;
+}
+.d2l-w2d-flex {
+    border-bottom: 2px solid var(--darkreader-border--d2l-color-mica) !important;
+}
+.d2l-collapsible-panel scrolled,
+.d2l-collapsible-panel-header,
+.d2l-w2d-collection-fixed {
+    background-color: var(--darkreader-neutral-background) !important;
+}
+.d2l-loading-spinner-bg {
+    fill: var(--darkreader-bg--d2l-color-gypsum) !important;
+}
+.d2l-loading-spinner-bg-stroke {
+    stroke: var(--darkreader-border--d2l-color-mica) !important;
+}
+.d2l-loading-spinner-wrapper svg path,
+.d2l-loading-spinner-wrapper svg circle {
+    fill: var(--darkreader-neutral-background) !important;
+}
+.d2l-twopanelselector-side {
+    --d2l-color-regolith: var(--darkreader-bg--d2l-color-regolith) !important;
+}
+.d2l-twopanelselector-side.d2l-twopanelselector-side-sep {
+    background: var(--darkreader-bg--d2l-color-mica) !important;
+}
+.d2l-le-TreeAccordionItem-anchor::before {
+    background: var(--darkreader-bg--d2l-color-corundum) !important;
+}
+::placeholder {
+    opacity: 0.5 !important;
+}
+/* Photos, course images and video keep their real colours. */
+img, video {
+    mix-blend-mode: normal !important;
+}`;
+
+  const FIX = {
+    url: [location.hostname],
+    invert: [
+      '.d2l-navigation-link-image-container',        // the NYU logo in the top bar
+      '.d2l-labs-navigation-link-image-container',   // (newer version of the top bar)
+      '.d2l-iframe-loading-container',
+    ],
+    css: CSS,
+    ignoreInlineStyle: [],
+    ignoreImageAnalysis: [],
+    ignoreCSSUrl: [],
+    disableStyleSheetsProxy: false,
+  };
+
+  /* Let Dark Reader read Brightspace's style sheets, which mostly come from its
+     file server (s.brightspace.com) instead of brightspace.nyu.edu. */
+  DR.setFetchMethod(url => new Promise((resolve, reject) => {
+    GM_xmlhttpRequest({
+      method: 'GET', url, responseType: 'blob', timeout: 30000,
+      anonymous: !/^https:\/\/brightspace\.nyu\.edu\//.test(url),   // only send your login to NYU's own site
+      onload: r => (r.status >= 200 && r.status < 300)
+        ? resolve(new Response(r.response, { status: r.status, statusText: r.statusText }))
+        : reject(new Error(r.status + ' ' + url)),
+      onerror: () => reject(new Error('Network error ' + url)),
+      ontimeout: () => reject(new Error('Timeout ' + url)),
+    });
+  }));
+
+  /* ---------------- when to be dark ---------------- */
+
+  /* Modes (Violentmonkey menu):
+       follow – dark only while Chrome is set to dark (default)
+       always – always dark
+       off    – never dark                                          */
+  const MODES = {
+    follow: 'Follow Chrome (dark when Chrome is dark)',
+    always: 'Always dark',
+    off: 'Off',
+  };
+  const readMode = () => { const m = GM_getValue('mode', 'follow'); return MODES[m] ? m : 'follow'; };
+  let mode = readMode();
+
+  const chromeDark = matchMedia('(prefers-color-scheme: dark)');
+  let on = false;
+
+  /* Embedded frames can't always see Chrome's real Light/Dark setting (Chrome tells
+     them the colour scheme of the page around them), so the top page shares it. */
+  if (isTop) GM_setValue('chromeDark', chromeDark.matches);
+  function systemDark() {
+    if (isTop) return chromeDark.matches;
+    const shared = GM_getValue('chromeDark', null);
+    return shared === null ? chromeDark.matches : shared;
+  }
+  let ready = false;
+
+  function wanted() {
+    if (mode === 'always') return true;
+    if (mode === 'off') return false;
+    return systemDark();
+  }
+
+  function apply() {
+    if (!ready) return;
+    const want = wanted();
+    if (want === on) return;
+    on = want;
+    try { if (on) DR.enable(THEME, FIX); else DR.disable(); }
+    catch (e) { log('error', e); }
+    log(on ? 'dark' : 'light', '(mode: ' + mode + ', Chrome dark: ' + systemDark() + ', frame: ' + !isTop + ')');
+  }
+
+  // Switch instantly when Chrome changes between Light and Dark.
+  chromeDark.addEventListener('change', () => {
+    if (isTop) GM_setValue('chromeDark', chromeDark.matches);
+    apply();
+  });
+
+  // When the menu choice changes (in any tab or frame), every Brightspace page follows.
+  if (typeof GM_addValueChangeListener === 'function') {
+    GM_addValueChangeListener('mode', () => { mode = readMode(); apply(); if (isTop) buildMenu(); });
+    GM_addValueChangeListener('chromeDark', () => { if (!isTop) apply(); });
+  }
+
+  /* ---------------- menu (top page only, so it isn't repeated per frame) ---------------- */
+
+  let menuIds = [];
+  function buildMenu() {
+    if (typeof GM_unregisterMenuCommand === 'function') menuIds.forEach(id => GM_unregisterMenuCommand(id));
+    menuIds = Object.keys(MODES).map(m =>
+      GM_registerMenuCommand((m === mode ? '● ' : '○ ') + MODES[m], () => {
+        mode = m;
+        GM_setValue('mode', m);
+        apply();
+        buildMenu();
+      }));
+  }
+  if (isTop) buildMenu();
+
+  // Start as early as possible (no white flash), but only once the page has a <head>.
+  function start() { ready = true; apply(); }
+  if (document.head) start();
+  else {
+    const mo = new MutationObserver(() => {
+      if (document.head) { mo.disconnect(); start(); }
+    });
+    mo.observe(document, { childList: true, subtree: true });
+  }
+})();
