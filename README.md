@@ -44,9 +44,5 @@ A new script goes in its site's folder (make one for a new site), and its `@upda
 Don't move or rename a script once it's installed: Violentmonkey checks the old address and
 stops updating if nothing is there.
 
-## Old addresses (temporary)
-
-The `.user.js` files at the top of the repo are copies kept only so that scripts installed
-before the move to folders pick up the new addresses on their next update. Once every browser
-has updated (Violentmonkey dashboard → **Check for updates**), they can be deleted. Edit the
-copies in the folders, not these.
+If a script installed before the move to folders stops updating, install it again from its
+link above; that replaces the old copy and keeps its settings.
