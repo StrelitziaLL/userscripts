@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.4
+// @version      1.5
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.4: checkboxes are NYU violet with a white tick when checked, with a clear
+/* 1.5: the ticks in NYU's "Email notifications" widget are white on violet (were a
+   faint dark tick on dark green).
+   1.4: checkboxes are NYU violet with a white tick when checked, with a clear
    border when not (were a muddy dark green).
    1.3: also dims pictures drawn by widgets like Work To Do (any SVG drawing at
    least 120 by 60px, anywhere on the page).
@@ -198,6 +200,16 @@ input[type="checkbox"]:indeterminate {
 }
 input[type="checkbox"]:disabled {
     opacity: 0.5 !important;
+}
+/* NYU's "Are you receiving Email notifications" widget shows each setting as a small
+   tick picture on a light green patch (not a real checkbox). Make it match the
+   checkboxes: violet patch, white tick (any other status icon also turns white). */
+span:has(> img[src*="notifications/icons/check.svg" i]) {
+    background-color: #57068c !important;
+    border-radius: 0.2rem !important;
+}
+img[src*="notifications/icons/" i] {
+    filter: brightness(0) invert(1) !important;
 }
 /* Photos, course images and video keep their real colours. */
 img, video {
