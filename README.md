@@ -21,6 +21,7 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 |---|---|---|
 | Bilibili: follow Chrome dark mode | Switches Bilibili's own dark mode on and off with Chrome | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js) |
 | Bilibili: open in same tab | Bilibili links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js) |
+| Bilibili Thread Ripper | Bilibili videos load faster outside China by downloading each piece over several connections at once. English build of [Bilibili 线程撕裂者](https://github.com/MrTangLuyao/Bilibili-thread-ripper) by MrTangLuyao (MIT) | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js) |
 
 ## GiriGiri (`girigiri/`)
 
