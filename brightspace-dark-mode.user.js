@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.2: the "nothing here" pictures (No Content Available, All Clear For Now) are
+/* 1.3: also dims pictures drawn by widgets like Work To Do (any SVG drawing at
+   least 120 by 60px, anywhere on the page).
+   1.2: the "nothing here" pictures (No Content Available, All Clear For Now) are
    dimmer and less colourful, so they don't glare on the dark page.
    1.1: the NYU logo keeps its normal NYU violet (was shown inverted, light pink).
    Dark Reader leaves pictures alone, so the logo is simply not touched. */
@@ -166,7 +168,8 @@ d2l-empty-state-simple {
 :host(d2l-state-illustrated) svg,
 :host(d2l-error-state-illustrated) svg,
 :is(d2l-empty-state-illustrated, d2l-state-illustrated, d2l-error-state-illustrated) [slot="illustration"],
-img[src*="illustration" i] {
+img[src*="illustration" i],
+[data-bdm-dim] {
     filter: brightness(0.6) saturate(0.5) !important;
 }
 /* Photos, course images and video keep their real colours. */
@@ -199,6 +202,34 @@ img, video {
       ontimeout: () => reject(new Error('Timeout ' + url)),
     });
   }));
+
+  /* ---------------- other drawings ----------------
+     Some widgets (like Work To Do) draw their pictures their own way, not with the
+     components above. So every 2 seconds while dark, look through the page and every
+     component inside it for drawings: SVG pictures (inline, or as an <img>) at least
+     120 by 60px. Icons are much smaller and photos aren't SVG, so neither is touched.
+     The mark does nothing by itself: only the dark style above dims marked drawings,
+     so they go back to normal when the page is light. */
+  const MIN_WIDTH = 120, MIN_HEIGHT = 60;   // wide, flat logos (like "D2L Brightspace") stay as they are
+  const isSvgImg = el => el.tagName === 'IMG' && /\.svg(?:[?#]|$)|^data:image\/svg/i.test(el.currentSrc || el.src);
+  function markDrawings(root) {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) markDrawings(el.shadowRoot);
+      if (el.hasAttribute('data-bdm-dim')) continue;
+      const drawing = isSvgImg(el) || (el.tagName.toLowerCase() === 'svg' && !el.parentElement?.closest('svg'));
+      if (!drawing) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT) el.setAttribute('data-bdm-dim', '');
+    }
+  }
+  let scanTimer = 0;
+  function scanDrawings(run) {
+    clearInterval(scanTimer);
+    if (!run) return;
+    const scan = () => { if (!document.hidden && document.body) try { markDrawings(document); } catch (e) { log('scan error', e); } };
+    scan();
+    scanTimer = setInterval(scan, 2000);
+  }
 
   /* ---------------- when to be dark ---------------- */
 
@@ -240,6 +271,7 @@ img, video {
     on = want;
     try { if (on) DR.enable(THEME, FIX); else DR.disable(); }
     catch (e) { log('error', e); }
+    scanDrawings(on);
     log(on ? 'dark' : 'light', '(mode: ' + mode + ', Chrome dark: ' + systemDark() + ', frame: ' + !isTop + ')');
   }
 
