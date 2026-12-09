@@ -1,7 +1,6 @@
 // ==UserScript==
 // @name         Bilibili Thread Ripper
-// @version      2026.12.9.1
-// @author       Linze
+// @version      2026.12.9.2
 // @description  Bilibili videos load faster outside China: downloads each piece of the video over several connections at once.
 // @license      MIT
 // @homepageURL  https://github.com/StrelitziaLL/userscripts
@@ -4991,7 +4990,7 @@ const chrome = (() => {
         <div class="title">
           <div class="name">
             <h1>Thread Ripper</h1>
-            <span class="version">v2026.12.9.1${SCRIPT_CHANNEL === "canary" ? '<b class="canary">Canary</b>' : ""}</span>
+            <span class="version">v2026.12.9.2${SCRIPT_CHANNEL === "canary" ? '<b class="canary">Canary</b>' : ""}</span>
           </div>
           <button id="theme" class="theme-toggle" type="button" data-value="auto">${THEME_ICONS}</button>
         </div>
