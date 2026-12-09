@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.1: the NYU logo keeps its normal NYU violet (was shown inverted, light pink).
+/* 1.2: the "nothing here" pictures (No Content Available, All Clear For Now) are
+   dimmer and less colourful, so they don't glare on the dark page.
+   1.1: the NYU logo keeps its normal NYU violet (was shown inverted, light pink).
    Dark Reader leaves pictures alone, so the logo is simply not touched. */
 
 /* How it reaches everything:
@@ -156,6 +158,16 @@ d2l-empty-state-simple {
 }
 ::placeholder {
     opacity: 0.5 !important;
+}
+/* "Nothing here" pictures (No Content Available, All Clear For Now, ...): Brightspace
+   draws them as light drawings inside the d2l-…-state-illustrated components, which
+   glare on a dark page, so dim them and tone down their colours. */
+:host(d2l-empty-state-illustrated) svg,
+:host(d2l-state-illustrated) svg,
+:host(d2l-error-state-illustrated) svg,
+:is(d2l-empty-state-illustrated, d2l-state-illustrated, d2l-error-state-illustrated) [slot="illustration"],
+img[src*="illustration" i] {
+    filter: brightness(0.6) saturate(0.5) !important;
 }
 /* Photos, course images and video keep their real colours. */
 img, video {
