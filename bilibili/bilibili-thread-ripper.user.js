@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         Bilibili Thread Ripper
-// @version      2026.12.1.1
+// @version      2026.12.9.1
+// @author       Linze
+// @description  Bilibili videos load faster outside China: downloads each piece of the video over several connections at once.
+// @license      MIT
+// @homepageURL  https://github.com/StrelitziaLL/userscripts
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js
-// @description  Bilibili videos load faster outside China: downloads each piece of the video over several connections at once. English build of Bilibili 线程撕裂者 2026.12.1.1.
-// @author       MrTangLuyao
-// @license      MIT
-// @homepageURL  https://github.com/MrTangLuyao/Bilibili-thread-ripper
 // @match        https://*.bilibili.com/*
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
@@ -19,9 +19,12 @@
 // @inject-into  content
 // ==/UserScript==
 
-// English build of Bilibili 线程撕裂者 (Bilibili Thread Ripper), version 2026.12.1.1,
-// from https://github.com/MrTangLuyao/Bilibili-thread-ripper, with its text in English and its
-// comments taken out.
+// Based on Bilibili 线程撕裂者 (Bilibili Thread Ripper) 2026.12.9.1 by MrTangLuyao and the
+// Bilibili-thread-ripper contributors: https://github.com/MrTangLuyao/Bilibili-thread-ripper
+// This version has its text in English and its comments taken out.
+//
+// The original is MIT-licensed, and its license asks that its copyright notice and the
+// permission notice below stay in every copy:
 //
 // MIT License
 //
@@ -372,6 +375,7 @@ const chrome = (() => {
       bufferAheadSeconds: [30, 45, 90, 180].includes(Number(source.bufferAheadSeconds)) ? Number(source.bufferAheadSeconds) : 45,
       secondaryBuffer: source.secondaryBuffer === true,
       audioAcceleration: source.audioAcceleration !== false,
+      smoothQualitySwitch: source.smoothQualitySwitch !== false,
       autoQualityMax: [32, 64, 80, 116, 120].includes(Number(source.autoQualityMax)) ? Number(source.autoQualityMax) : 0
     };
   }
@@ -2202,7 +2206,6 @@ const chrome = (() => {
     let nativeUiReady = typeof options.isNativeUiReady !== "function";
     let uiBufferLimit = 0;
     const uiWaitUntil = performance.now() + NATIVE_UI_WAIT_MS;
-    let generationSequence = 0;
     let seekTimer = null;
     let seekReloads = 0;
     let seekRequestedAt = 0;
@@ -2336,6 +2339,11 @@ const chrome = (() => {
     function sessionIsCurrent(candidate) {
       return !destroyed && session === candidate && !candidate.disposed && !candidate.externalSourceDetected;
     }
+    function presentedVideo() {
+      const boundary = session?.qualityBoundary;
+      if (boundary && video.currentTime < boundary.time) return boundary.previous;
+      return selectedVideo;
+    }
     function publishState(extra = {}) {
       const resolvers = session ? [session.videoResolver, session.audioResolver] : [];
       const health = resolvers.flatMap((resolver) => resolver.status());
@@ -2343,8 +2351,8 @@ const chrome = (() => {
       options.onState?.({
         mode: core.normalizeSettings(getSettings()).mode,
         playerState: session?.fatal ? "error" : video.ended ? "ended" : session?.recovering ? "buffering" : session?.playbackActivated ? "ready" : "loading",
-        quality: qualityLabel(selectedVideo),
-        codec: codecFamily(selectedVideo),
+        quality: qualityLabel(presentedVideo()),
+        codec: codecFamily(presentedVideo()),
         bufferedAhead: session?.tracks?.length
           ? Math.max(0, Math.min(...session.tracks.map((track) => bufferedEndAt(track.sourceBuffer, current))) - current)
           : 0,
@@ -2366,9 +2374,9 @@ const chrome = (() => {
       track.operation = next;
       return next;
     }
-    function append(candidate, track, bytes, generation) {
+    function append(candidate, track, bytes, signal) {
       return queuedSourceOperation(candidate, track, async () => {
-        if (!sessionIsCurrent(candidate) || generation !== candidate.generation) return;
+        if (signal.aborted) return;
         try {
           track.sourceBuffer.appendBuffer(bytes);
         } catch (error) {
@@ -2383,7 +2391,7 @@ const chrome = (() => {
             track.sourceBuffer.remove(0, behindEnd);
             await waitEvent(track.sourceBuffer, "updateend", "error", candidate.controller.signal);
           }
-          if (!sessionIsCurrent(candidate) || generation !== candidate.generation) return;
+          if (!sessionIsCurrent(candidate) || signal.aborted) return;
           try {
             track.sourceBuffer.appendBuffer(bytes);
           } catch (again) {
@@ -2410,40 +2418,44 @@ const chrome = (() => {
       }
       return false;
     }
-    function removeRange(candidate, track, start, end) {
-      if (end <= start || candidate.mediaSource.readyState !== "open") return Promise.resolve();
+    function removeRange(candidate, track, start, end, reopenEnded = false) {
+      const canRemove = () => candidate.mediaSource.readyState === "open"
+        || (reopenEnded && candidate.mediaSource.readyState === "ended");
+      if (end <= start || !canRemove()) return Promise.resolve();
       forgetWritten(track, start, end);
       return queuedSourceOperation(candidate, track, async () => {
-        if (!sessionIsCurrent(candidate) || candidate.mediaSource.readyState !== "open") return;
+        if (!candidate.tracks.includes(track) || !canRemove()) return;
         track.sourceBuffer.remove(start, end);
         await waitEvent(track.sourceBuffer, "updateend", "error", candidate.controller.signal);
       });
     }
-    async function loadTrack(candidate, kind, representation, resolver, sourceBuffer, startTime) {
+    async function loadHeaders(kind, representation, resolver, signal) {
       const headerKey = `${kind}:${Number(representation?.id) || 0}:${codecFamily(representation)}:${representationPath(representation)}`;
       let header = trackHeaders.get(headerKey);
       note(header ? "headers kept" : "headers requested", kind);
       if (!header) {
         const ranges = segmentBase(representation);
         const [initialization, indexBytes] = await Promise.all([
-          downloader.downloadRange(ranges.init, resolver, { signal: candidate.controller.signal, parallel: false, kind: "meta" }),
-          downloader.downloadRange(ranges.index, resolver, { signal: candidate.controller.signal, parallel: false, kind: "meta" })
+          downloader.downloadRange(ranges.init, resolver, { signal, parallel: false, kind: "meta" }),
+          downloader.downloadRange(ranges.index, resolver, { signal, parallel: false, kind: "meta" })
         ]);
-        if (!sessionIsCurrent(candidate)) throw new DOMException("Playback task cancelled", "AbortError");
+        signal.throwIfAborted();
         const parsed = sidxTools.parseSidx(indexBytes.bytes, ranges.index.start);
         if (!parsed?.segments?.length) throw new Error(`${kind === "video" ? "Video" : "Audio"} SIDX parse failed`);
         note("index parsed", `${kind} ${parsed.segments.length} segments`);
         header = { initialization: initialization.bytes, sidx: parsed };
         trackHeaders.set(headerKey, header);
       }
-      const { sidx } = header;
-      const startupIndex = sidxTools.segmentIndexAt(sidx.segments, startTime);
-      const track = {
+      return header;
+    }
+    function makeTrack(kind, representation, resolver, sourceBuffer, sidx, startupIndex) {
+      return {
         kind, representation, resolver, sourceBuffer, sidx,
         nextIndex: startupIndex,
         startupIndex,
         complete: false,
-        filling: 0,
+        downloads: new AbortController(),
+        filling: null,
         started: false,
         startupComplete: false,
         startupScheduled: false,
@@ -2453,29 +2465,22 @@ const chrome = (() => {
         written: new Set(),
         operation: Promise.resolve()
       };
-      await append(candidate, track, header.initialization, candidate.generation);
+    }
+    async function loadTrack(candidate, kind, representation, resolver, sourceBuffer, startTime) {
+      const signal = candidate.controller.signal;
+      const header = await loadHeaders(kind, representation, resolver, signal);
+      const startupIndex = sidxTools.segmentIndexAt(header.sidx.segments, startTime);
+      const track = makeTrack(kind, representation, resolver, sourceBuffer, header.sidx, startupIndex);
+      await append(candidate, track, header.initialization, signal);
       return track;
     }
-    function openGeneration(candidate) {
-      candidate.generation = ++generationSequence;
-      candidate.generationController = new AbortController();
-      const reason = () => candidate.controller.signal.reason || new DOMException("Playback task cancelled", "AbortError");
-      if (candidate.controller.signal.aborted) candidate.generationController.abort(reason());
-      else if (!candidate.generationLinked) {
-        candidate.generationLinked = true;
-        candidate.controller.signal.addEventListener("abort", () => candidate.generationController?.abort(reason()), { once: true });
-      }
-      return candidate.generationController;
-    }
-    function generationSignal(candidate) {
-      return (candidate.generationController || candidate.controller).signal;
-    }
     function segmentDownload(candidate, track, segment, index, downloadOptions = {}) {
+      const signal = track.downloads.signal;
       const deadlineAt = () => playbackDeadlineAt(segment.startTime, Number(video.currentTime) || candidate.startTime, video.playbackRate);
       const plain = track.kind === "audio" && core.normalizeSettings(getSettings()).audioAcceleration === false;
       if (plain && downloadOptions.onStartupScheduled) Promise.resolve().then(downloadOptions.onStartupScheduled);
       return downloader.downloadRange(segment, track.resolver, {
-        signal: generationSignal(candidate),
+        signal,
         parallel: true,
         maxConcurrency: plain ? 1 : undefined,
         kind: track.kind,
@@ -2486,7 +2491,7 @@ const chrome = (() => {
         onOrderedChunk: downloadOptions.onOrderedChunk || null
       }).then(
         (result) => {
-          if (!result.streamed) track.ready.add(index);
+          if (!signal.aborted && !result.streamed) track.ready.add(index);
           return { index, result };
         },
         (error) => ({ error, index })
@@ -2567,12 +2572,11 @@ const chrome = (() => {
       }
     }
     async function fillTrack(candidate, track) {
-      if (track.filling === candidate.generation || track.complete || !sessionIsCurrent(candidate) || candidate.fatal) return;
-      const generation = candidate.generation;
-      track.filling = generation;
-      const signal = generationSignal(candidate);
+      const signal = track.downloads.signal;
+      if (track.filling === signal || signal.aborted || track.complete || !sessionIsCurrent(candidate) || candidate.fatal) return;
+      track.filling = signal;
       try {
-        while (sessionIsCurrent(candidate) && generation === candidate.generation && !signal.aborted) {
+        while (sessionIsCurrent(candidate) && !signal.aborted) {
           const current = Number(video.currentTime) || candidate.startTime;
           skipBuffered(track);
           if (track.nextIndex >= track.sidx.segments.length) {
@@ -2600,9 +2604,9 @@ const chrome = (() => {
                 maybeStartStartupPrefetch(candidate);
               } : null,
               onOrderedChunk: startup ? async (bytes) => {
-                if (!sessionIsCurrent(candidate) || generation !== candidate.generation || signal.aborted) return;
+                if (!sessionIsCurrent(candidate) || signal.aborted) return;
                 candidate.progressiveAppends += 1;
-                await append(candidate, track, bytes, generation);
+                await append(candidate, track, bytes, signal);
                 ensureBuffer(candidate);
               } : null
             }));
@@ -2610,19 +2614,19 @@ const chrome = (() => {
           const pending = track.held ? null : track.prefetches.get(track.nextIndex);
           if (!track.held && !pending) break;
           const settled = track.held || await pending;
+          if (!sessionIsCurrent(candidate) || signal.aborted) break;
           if (!track.held) {
             track.prefetches.delete(settled.index);
             track.ready.delete(settled.index);
           }
           if (settled.error) throw settled.error;
-          if (!sessionIsCurrent(candidate) || generation !== candidate.generation || signal.aborted) break;
           if (!settled.result.streamed) {
             try {
-              await append(candidate, track, settled.result.bytes, generation);
-              if (!sessionIsCurrent(candidate) || generation !== candidate.generation || signal.aborted) break;
+              await append(candidate, track, settled.result.bytes, signal);
+              if (!sessionIsCurrent(candidate) || signal.aborted) break;
               track.held = null;
             } catch (error) {
-              if (!sessionIsCurrent(candidate) || generation !== candidate.generation || signal.aborted) break;
+              if (!sessionIsCurrent(candidate) || signal.aborted) break;
               if (!error?.bufferFull || error.aheadSeconds < QUOTA_FATAL_AHEAD_SECONDS) throw error;
               candidate.quotaWaits += 1;
               if (candidate.quotaWaits > QUOTA_MAX_WAITS) throw error;
@@ -2630,7 +2634,7 @@ const chrome = (() => {
               break;
             }
           }
-          if (!sessionIsCurrent(candidate) || generation !== candidate.generation || signal.aborted) break;
+          if (!sessionIsCurrent(candidate) || signal.aborted) break;
           if (!track.startupComplete && settled.index === track.startupIndex) {
             note("first segment in", `${track.kind} ${Math.round(settled.result.byteLength / 1024)} KiB in ${settled.result.pieceCount} pieces`);
             track.startupComplete = true;
@@ -2646,12 +2650,12 @@ const chrome = (() => {
       } catch (error) {
         if (!signal.aborted && sessionIsCurrent(candidate)) fatal(candidate, error);
       } finally {
-        if (track.filling === generation) track.filling = 0;
+        if (track.filling === signal) track.filling = null;
         maybeEndStream(candidate);
       }
     }
     function maybeEndStream(candidate = session) {
-      if (!candidate || !sessionIsCurrent(candidate) || candidate.fatal || candidate.streamEnded || candidate.ending) return;
+      if (!candidate || !sessionIsCurrent(candidate) || candidate.fatal || candidate.streamEnded || candidate.ending || candidate.videoSplice) return;
       if (!candidate.tracks.length || !candidate.tracks.every((track) => track.complete)) return;
       candidate.ending = true;
       const generation = candidate.generation;
@@ -2753,7 +2757,9 @@ const chrome = (() => {
     function ensureBuffer(candidate = session) {
       noteViewer();
       if (!candidate || !sessionIsCurrent(candidate) || candidate.fatal || !candidate.tracks.length) return;
+      if (candidate.qualityBoundary && video.currentTime >= candidate.qualityBoundary.time) candidate.qualityBoundary = null;
       for (const track of candidate.tracks) fillTrack(candidate, track);
+      if (candidate.videoSplice || candidate.seekVideoCleanup) return;
       activateWhenReady(candidate);
       const current = Number(video.currentTime) || candidate.startTime;
       const ready = candidate.tracks.every((track) => isBufferedAt(track.sourceBuffer, current));
@@ -2796,7 +2802,6 @@ const chrome = (() => {
     function disposeSession(candidate, detach = true) {
       if (!candidate || candidate.disposed) return;
       candidate.disposed = true;
-      candidate.generation = ++generationSequence;
       candidate.controller.abort(new DOMException("Playback task cancelled", "AbortError"));
       clearInterval(candidate.timer);
       clearTimeout(candidate.endRetryTimer);
@@ -2815,6 +2820,105 @@ const chrome = (() => {
       const message = String(error?.message || error).slice(0, 160);
       publishState({ playerState: "error", lastError: message });
       options.onFatal?.(error);
+    }
+    function makeResolver(representation) {
+      return resolverFactory.createResolver(representation, () => core.normalizeSettings(getSettings()).mode,
+        options.cdnBans, () => core.normalizeSettings(getSettings()).customHosts);
+    }
+    function spliceIndex(track, segments) {
+      const current = Number(video.currentTime) || 0;
+      const index = sidxTools.segmentIndexAt(segments, current);
+      if (elementPaused() || video.seeking) return index;
+      const rate = Math.max(0.5, Number(video.playbackRate) || 1);
+      const future = sidxTools.segmentIndexAt(segments, current + rate * 0.5) + 1;
+      const boundary = segments[future]?.startTime ?? Infinity;
+      const playableEnd = bufferedEndAt(track.sourceBuffer, current);
+      return boundary <= playableEnd + 0.05 && boundary - current <= rate * 8 ? future : index;
+    }
+    async function spliceVideo(candidate, request, oldTrack) {
+      const { representation, resolver, controller } = request;
+      const signal = controller.signal;
+      const wanted = () => sessionIsCurrent(candidate) && candidate.qualityRequest === request && !signal.aborted;
+      const { initialization, sidx } = await loadHeaders("video", representation, resolver, signal);
+      const segments = sidx.segments;
+      const buffer = oldTrack.sourceBuffer;
+      const oldType = mimeFor(oldTrack.representation, "video");
+      const newType = mimeFor(representation, "video");
+      while (wanted()) {
+        const index = spliceIndex(oldTrack, segments);
+        const segment = segments[index];
+        const seekAt = seekRequestedAt;
+        const first = await downloader.downloadRange(segment, resolver, {
+          signal, kind: "video", parallel: true, priority: 95,
+          deadlineAt: () => playbackDeadlineAt(segment.startTime, video.currentTime, video.playbackRate)
+        });
+        if (!wanted()) return;
+        const splice = queuedSourceOperation(candidate, oldTrack, async () => {
+          if (!wanted()) return;
+          const current = Number(video.currentTime) || 0;
+          if (seekAt !== seekRequestedAt) return false;
+          if (index !== spliceIndex(oldTrack, segments)) {
+            const tooLate = current >= segment.endTime - 0.1;
+            const tooFar = segment.startTime > bufferedEndAt(buffer, current) + 0.05;
+            const beyondPausedFrame = elementPaused() && segment.startTime > current;
+            if (tooLate || tooFar || beyondPausedFrame) return false;
+          }
+          const track = makeTrack("video", representation, resolver, buffer, sidx, index);
+          const previous = presentedVideo();
+          if (oldType !== newType) buffer.changeType(newType);
+          oldTrack.downloads.abort(new DOMException("Video rendition replaced", "AbortError"));
+          candidate.generation += 1;
+          candidate.streamEnded = false;
+          candidate.ending = false;
+          clearTimeout(candidate.endRetryTimer);
+          if (segment.endTime < candidate.mediaSource.duration) {
+            buffer.remove(segment.endTime, Infinity);
+            await waitEvent(buffer, "updateend", "error", candidate.controller.signal);
+          }
+          if (oldType === newType && candidate.mediaSource.readyState === "open") buffer.abort();
+          await append(candidate, track, initialization, track.downloads.signal);
+          await append(candidate, track, first.bytes, track.downloads.signal);
+          if (!sessionIsCurrent(candidate)) return;
+          track.written.add(index);
+          track.nextIndex = index + 1;
+          track.started = track.startupComplete = true;
+          track.switchStart = segment.startTime;
+          candidate.tracks[0] = track;
+          candidate.videoResolver = resolver;
+          selectedVideo = representation;
+          candidate.qualityBoundary = { time: segment.startTime, previous };
+          options.onSegment?.({ kind: "video", bytes: first.byteLength, pieces: first.pieceCount, hosts: first.hosts });
+          note("quality splice", `qn ${Number(representation.id)} at ${segment.startTime.toFixed(2)}s`);
+          return true;
+        });
+        candidate.videoSplice = splice;
+        try {
+          if (await splice !== false) return;
+        } catch (error) {
+          if (sessionIsCurrent(candidate)) {
+            note("quality splice fallback", String(error?.message || error).slice(0, 160));
+            await startSession(selection.preferred, playbackState());
+          }
+          return;
+        } finally {
+          if (candidate.videoSplice === splice) candidate.videoSplice = null;
+          ensureBuffer(candidate);
+          maybeEndStream(candidate);
+        }
+      }
+    }
+    function requestVideoSwitch(candidate, track, representation) {
+      const request = { representation, controller: new AbortController(), resolver: makeResolver(representation), work: null };
+      candidate.qualityRequest = request;
+      request.work = spliceVideo(candidate, request, track).catch((error) => {
+        if (!request.controller.signal.aborted && sessionIsCurrent(candidate)) {
+          note("quality preparation failed", String(error?.message || error).slice(0, 160));
+          request.controller.abort();
+        }
+      }).finally(() => {
+        if (candidate.qualityRequest === request) candidate.qualityRequest = null;
+      });
+      return request.work;
     }
     async function startSession(representation, playbackState) {
       downloaderFactory.autoConcurrency?.newSession();
@@ -2838,7 +2942,7 @@ const chrome = (() => {
       const objectUrl = URL.createObjectURL(mediaSource);
       const candidate = {
         disposed: false, fatal: false, externalSourceDetected: false, generation: 0,
-        generationController: null, generationLinked: false, seekPending: false,
+        seekPending: false, qualityRequest: null, videoSplice: null, qualityBoundary: null,
         controller: new AbortController(), mediaSource, objectUrl,
         timer: null, endRetryTimer: null, tracks: [], ending: false, streamEnded: false,
         playAttempted: false, playbackActivated: false, playbackActivatedAt: 0,
@@ -2852,10 +2956,13 @@ const chrome = (() => {
         startTime: Math.max(0, Number(playbackState.time) || 0),
         forceStartTime: Boolean(playbackState.forceTime),
         internalSeekTarget: null, metadataAt: 0, restoreUndoneAt: 0,
-        videoResolver: resolverFactory.createResolver(representation, () => core.normalizeSettings(getSettings()).mode, options.cdnBans, () => core.normalizeSettings(getSettings()).customHosts),
-        audioResolver: resolverFactory.createResolver(audio, () => core.normalizeSettings(getSettings()).mode, options.cdnBans, () => core.normalizeSettings(getSettings()).customHosts)
+        videoResolver: makeResolver(representation),
+        audioResolver: makeResolver(audio)
       };
-      openGeneration(candidate);
+      candidate.controller.signal.addEventListener("abort", () => {
+        for (const track of candidate.tracks) track.downloads.abort(candidate.controller.signal.reason);
+        candidate.qualityRequest?.controller.abort(candidate.controller.signal.reason);
+      }, { once: true });
       session = candidate;
       if (previous) disposeSession(previous, false);
       beginHold(candidate);
@@ -2903,17 +3010,18 @@ const chrome = (() => {
       }
     }
     async function seekWithinSession(candidate, target) {
-      const previousGeneration = candidate.generationController;
-      openGeneration(candidate);
+      candidate.generation += 1;
       downloaderFactory.autoConcurrency?.newSession();
-      previousGeneration?.abort(new DOMException("Seeked to a new position", "AbortError"));
       candidate.startTime = target;
       candidate.streamEnded = false;
       candidate.ending = false;
       clearTimeout(candidate.endRetryTimer);
       candidate.quotaWaits = 0;
       const keepReady = core.normalizeSettings(getSettings()).secondaryBuffer;
+      let videoCleanup = null;
       for (const track of candidate.tracks) {
+        track.downloads.abort(new DOMException("Seeked to a new position", "AbortError"));
+        track.downloads = new AbortController();
         queuedSourceOperation(candidate, track, async () => {
           if (candidate.mediaSource.readyState === "open") track.sourceBuffer.abort();
         }).catch(() => {});
@@ -2929,6 +3037,12 @@ const chrome = (() => {
         track.complete = false;
         track.started = false;
         track.nextIndex = track.startupIndex = index;
+        if (target < track.switchStart) {
+          const start = track.sidx.segments[index].startTime;
+          videoCleanup = removeRange(candidate, track, start, track.switchStart, true);
+          track.switchStart = start;
+          candidate.qualityBoundary = null;
+        }
       }
       const duration = Number(candidate.mediaSource.duration);
       if (Number.isFinite(duration)) {
@@ -2945,18 +3059,25 @@ const chrome = (() => {
         candidate.seekPending = true;
         pauseForData(candidate);
       }
+      if (videoCleanup) {
+        candidate.seekVideoCleanup = videoCleanup;
+        try { await videoCleanup; }
+        finally { if (candidate.seekVideoCleanup === videoCleanup) candidate.seekVideoCleanup = null; }
+      }
       ensureBuffer(candidate);
       publishState();
     }
     async function seek() {
       const candidate = session;
       if (!candidate || !sessionIsCurrent(candidate) || !candidate.tracks.length) return;
+      if (candidate.videoSplice) await candidate.videoSplice.catch(() => {});
+      if (!sessionIsCurrent(candidate)) return;
       const target = Number(video.currentTime) || 0;
       if (candidate.internalSeekTarget !== null && Math.abs(target - candidate.internalSeekTarget) < 0.25) {
         candidate.internalSeekTarget = null;
         return;
       }
-      if (candidate.tracks.every((track) => isBufferedAt(track.sourceBuffer, target))) {
+      if (candidate.tracks.every((track) => !(target < track.switchStart) && isBufferedAt(track.sourceBuffer, target))) {
         note("seek inside buffer", `to ${target.toFixed(1)}`);
         ensureBuffer(candidate);
         return;
@@ -3137,13 +3258,38 @@ const chrome = (() => {
       const next = selectRepresentations(playinfo, preferredQuality, preferredCodec, preferredAudio, autoQuality, preferredQuality ? 0 : Number(selectedVideo?.id) || 0);
       if (playinfo !== currentPlayinfo && namesOlderAddresses(playinfo)) return;
       currentPlayinfo = playinfo;
-      const nextVideo = next.preferred;
-      const audioChanged = !sameRepresentation(selectedAudio, next.audio);
       selection = next;
-      if (!audioChanged && sameRepresentation(selectedVideo, nextVideo)) {
-        refreshRepresentationUrls(selectedVideo, nextVideo);
-        refreshRepresentationUrls(selectedAudio, next.audio);
+      await applySelection();
+    }
+    async function applySelection() {
+      const candidate = session;
+      const { preferred: nextVideo, audio } = selection;
+      const audioChanged = !sameRepresentation(selectedAudio, audio);
+      if (!audioChanged) refreshRepresentationUrls(selectedAudio, audio);
+      const playing = sameRepresentation(selectedVideo, nextVideo);
+      if (playing) refreshRepresentationUrls(selectedVideo, nextVideo);
+      const request = candidate?.qualityRequest;
+      if (request) {
+        if (!audioChanged && sameRepresentation(request.representation, nextVideo)) {
+          refreshRepresentationUrls(request.representation, nextVideo);
+          return request.work;
+        }
+        candidate.qualityRequest = null;
+        request.controller.abort(new DOMException("Quality request superseded", "AbortError"));
+      }
+      if (candidate?.videoSplice) {
+        await candidate.videoSplice.catch(() => {});
+        if (sessionIsCurrent(candidate)) return applySelection();
         return;
+      }
+      if (!audioChanged && playing) return;
+      const track = candidate?.tracks[0];
+      if (core.normalizeSettings(getSettings()).smoothQualitySwitch
+        && !audioChanged && Number(selectedVideo?.id) !== Number(nextVideo?.id)
+        && track && candidate.playbackActivated && sessionIsCurrent(candidate)
+        && !candidate.fatal && candidate.mediaSource.readyState !== "closed"
+        && (mimeFor(selectedVideo, "video") === mimeFor(nextVideo, "video") || typeof track.sourceBuffer.changeType === "function")) {
+        return requestVideoSwitch(candidate, track, nextVideo);
       }
       await startSession(nextVideo, playbackState());
     }
@@ -3157,6 +3303,7 @@ const chrome = (() => {
       const wanted = Math.max(0, Math.trunc(Number(quality)) || 0);
       if (destroyed || wanted === autoQuality) return;
       autoQuality = wanted;
+      if (preferredQuality) return;
       await updatePlayinfo(currentPlayinfo);
     }
     async function setCodec(codec) {
@@ -3245,10 +3392,11 @@ const chrome = (() => {
       playableQualities: () => selection.videos.map((item) => ({ id: Number(item.id) || 0, bandwidth: Number(item.bandwidth) || 0 })).filter((item) => item.id),
       video,
       getDebug: () => ({
-        version: "2026.12.1.1",
+        version: "2026.12.9.1",
         architecture: "bilibili-native-ui-progressive-mse-0.8-core",
-        quality: qualityLabel(selectedVideo),
-        qualityId: Number(selectedVideo?.id) || 0,
+        quality: qualityLabel(presentedVideo()),
+        qualityId: Number(presentedVideo()?.id) || 0,
+        qualitySwitching: Boolean(session?.qualityRequest || session?.videoSplice || session?.qualityBoundary),
         qualities: [...new Set((selection.dash?.video || []).map((item) => Number(item?.id) || 0).filter(Boolean))].sort((a, b) => b - a),
         elementPaused: elementPaused(),
         preferredQuality,
@@ -3257,11 +3405,11 @@ const chrome = (() => {
         preferredAudio,
         codecFailuresBlocked: codecFailures.blocked,
         sessionStarts,
-        codec: codecFamily(selectedVideo),
-        width: Number(selectedVideo?.width) || 0,
-        height: Number(selectedVideo?.height) || 0,
-        frameRate: frameRate(selectedVideo),
-        videoType: mimeFor(selectedVideo, "video"),
+        codec: codecFamily(presentedVideo()),
+        width: Number(presentedVideo()?.width) || 0,
+        height: Number(presentedVideo()?.height) || 0,
+        frameRate: frameRate(presentedVideo()),
+        videoType: mimeFor(presentedVideo(), "video"),
         audioType: mimeFor(selection.audio, "audio"),
         videoBandwidth: Number(selectedVideo?.bandwidth) || 0,
         videoKbpsAhead: kbpsAhead(session?.tracks?.find((track) => track.kind === "video"), Number(video.currentTime) || session?.startTime || 0),
@@ -4044,7 +4192,7 @@ const chrome = (() => {
   const LIVE_LIMIT = 4;
   const LIVE_NODE_LIMIT = 16;
   const FOLD_MS = 10000;
-  const DEFAULTS = Object.freeze({ enabled: true, liveEnabled: false, episodeEnabled: true, blockInternational: false, bufferAheadSeconds: 45, secondaryBuffer: false, audioAcceleration: true, autoQualityMax: 0, theme: "auto", concurrency: 8, autoConcurrency: true, takeover: "full", mode: "mainland", customHosts: Object.freeze([]), floatingButton: true, floatingButtonLeft: null, floatingButtonTop: null, guideDone: false });
+  const DEFAULTS = Object.freeze({ enabled: true, liveEnabled: false, episodeEnabled: true, blockInternational: false, bufferAheadSeconds: 45, secondaryBuffer: false, audioAcceleration: true, smoothQualitySwitch: true, autoQualityMax: 0, theme: "auto", concurrency: 8, autoConcurrency: true, takeover: "full", mode: "mainland", customHosts: Object.freeze([]), floatingButton: true, floatingButtonLeft: null, floatingButtonTop: null, guideDone: false });
   const QUALITY_LABELS = Object.freeze({ 127: "8K", 126: "Dolby Vision", 125: "HDR", 120: "4K", 116: "1080P60", 112: "1080P+", 80: "1080P", 74: "720P60", 64: "720P", 32: "480P", 16: "360P", 6: "240P" });
   const READY_STATES = ["HAVE_NOTHING", "HAVE_METADATA", "HAVE_CURRENT_DATA", "HAVE_FUTURE_DATA", "HAVE_ENOUGH_DATA"];
   const NETWORK_STATES = ["EMPTY", "IDLE", "LOADING", "NO_SOURCE"];
@@ -4486,6 +4634,7 @@ const chrome = (() => {
       ["buffer ahead", s ? mark(num(s.bufferAheadSeconds) === null ? "n/a" : `${count(s.bufferAheadSeconds)} s`, "bufferAheadSeconds") : "n/a"],
       ["secondary buffer", flag("secondaryBuffer")],
       ["audio acceleration", flag("audioAcceleration")],
+      ["smooth switching", flag("smoothQualitySwitch")],
       ["auto quality limit", !s || num(s.autoQualityMax) === null ? "n/a" : mark(s.autoQualityMax ? QUALITY_LABELS[s.autoQualityMax] || count(s.autoQualityMax) : "none", "autoQualityMax")],
       ["episodes", flag("episodeEnabled")],
       ["live", flag("liveEnabled")],
@@ -4777,7 +4926,8 @@ const chrome = (() => {
   const LAUNCHER_ID = "__bilibili_thread_ripper_launcher__";
   const GUIDE_ID = "__bilibili_thread_ripper_guide__";
   const SWITCHES = [["auto-concurrency", "autoConcurrency", false], ["secondary-buffer", "secondaryBuffer", false],
-    ["audio-acceleration", "audioAcceleration", true], ["episode-enabled", "episodeEnabled", true], ["live-enabled", "liveEnabled", false],
+    ["audio-acceleration", "audioAcceleration", true], ["smooth-quality-switch", "smoothQualitySwitch", true],
+    ["episode-enabled", "episodeEnabled", true], ["live-enabled", "liveEnabled", false],
     ["block-international", "blockInternational", false], ["floating-button", "floatingButton", true]];
   const QUALITY_NAMES = { 32: "480P", 64: "720P", 80: "1080P", 116: "1080P 60fps", 120: "4K", 0: "No limit" };
   const SLIDERS = {
@@ -4841,7 +4991,7 @@ const chrome = (() => {
         <div class="title">
           <div class="name">
             <h1>Thread Ripper</h1>
-            <span class="version">v2026.12.1.1${SCRIPT_CHANNEL === "canary" ? '<b class="canary">Canary</b>' : ""}</span>
+            <span class="version">v2026.12.9.1${SCRIPT_CHANNEL === "canary" ? '<b class="canary">Canary</b>' : ""}</span>
           </div>
           <button id="theme" class="theme-toggle" type="button" data-value="auto">${THEME_ICONS}</button>
         </div>
@@ -4936,8 +5086,8 @@ const chrome = (() => {
               </section>
             </div>
             <div class="block" data-needs-enabled>
-              <h2 class="block-title">Auto quality</h2>
-              <section class="quality-controls list" aria-label="Auto quality">${sliderRow("Maximum", "autoQualityMax", "quality-value", "The highest quality “Auto” in the menu may choose,\nonly in Full takeover.")}
+              <h2 class="block-title">Quality</h2>
+              <section class="quality-controls list" aria-label="Quality">${switchRow("Smooth switching", "smooth-quality-switch", "In Full takeover, loads the new quality first, then switches the picture.\nApplies to manual switching and Auto quality.")}${sliderRow("Auto quality maximum", "autoQualityMax", "quality-value", "The highest quality “Auto” in the menu may choose,\nonly in Full takeover.")}
               </section>
             </div>
             <div class="block" data-needs-enabled>
@@ -5218,7 +5368,7 @@ const chrome = (() => {
       timeOrigin: performance.timeOrigin,
       now: performance.now(),
       btr: read("btr", () => ({
-        version: "2026.12.1.1",
+        version: "2026.12.9.1",
         channel: SCRIPT_CHANNEL,
         otherBuild: ["stable", "canary"].includes(otherScript()) ? otherScript() : "",
         scriptManager: document.documentElement?.getAttribute("data-btr-userscript-manager") || "",
@@ -6198,7 +6348,7 @@ const chrome = (() => {
   });
   const FULL_ARCHITECTURE = "bilibili-native-ui-progressive-mse-0.8-core";
   const stats = {
-    version: "2026.12.1.1",
+    version: "2026.12.9.1",
     architecture: FULL_ARCHITECTURE,
     mode: settings.mode,
     playerState: "waiting",
@@ -7138,10 +7288,8 @@ const chrome = (() => {
       const target = wanted ? 0 : auto || left || syncedAutoQuality;
       if (target) syncedAutoQuality = target;
       remember("quality follow", `menu ${wanted || "auto"}, playing ${wanted || target || "default"}`);
-      settle((async () => {
-        if (target) await current.setAutoQuality?.(target);
-        await current.setQuality(wanted);
-      })());
+      const autoUpdate = target ? current.setAutoQuality?.(target) : null;
+      settle(Promise.all([autoUpdate, current.setQuality(wanted)]));
       return;
     }
     if (!auto || auto === syncedAutoQuality || typeof current.setAutoQuality !== "function") return;
@@ -7165,7 +7313,7 @@ const chrome = (() => {
   const AUTO_SPEED_VALID_MS = 7 * 24 * 3600 * 1000;
   const AUTO_SPEED_REFRESH_MS = 24 * 3600 * 1000;
   function freshAutoDrive(route) {
-    return { route, picked: false, proven: 0, tooMuch: null, stalls: [], session: 0, rebuffers: 0, changedAt: 0, refusedUntil: 0, samples: [], saturated: 0,
+    return { route, picked: false, proven: 0, tooMuch: null, stalls: [], session: 0, quality: 0, rebuffers: 0, changedAt: 0, refusedUntil: 0, samples: [], saturated: 0,
       usedIn: 0, usedOf: 0, seenEnded: videoBytesEnded, seenUsed: videoBytesUsed };
   }
   let autoDrive = freshAutoDrive("");
@@ -7256,8 +7404,12 @@ const chrome = (() => {
     const current = allowed.indexOf(shown);
     const ahead = Number(stats.bufferedAhead) || 0;
     const session = Number(debug.sessionStarts) || 0, rebuffers = Number(debug.underflowRebuffers) || 0;
-    if (session !== autoDrive.session) { autoDrive.session = session; autoDrive.saturated = 0; }
-    else if (rebuffers > autoDrive.rebuffers) autoDrive.stalls.push(now);
+    const quality = Number(debug.qualityId) || 0;
+    if (session !== autoDrive.session || quality !== autoDrive.quality) {
+      autoDrive.session = session;
+      autoDrive.quality = quality;
+      autoDrive.saturated = 0;
+    } else if (rebuffers > autoDrive.rebuffers) autoDrive.stalls.push(now);
     autoDrive.rebuffers = rebuffers;
     autoDrive.stalls = autoDrive.stalls.filter((at) => now - at < AUTO_STALL_WINDOW_MS);
     const starved = ahead < AUTO_STARVED_SECONDS;
@@ -7267,6 +7419,7 @@ const chrome = (() => {
     if (speed.sustained) known = autoDrive.proven = speed.sustained;
     else if (!starved && speed.peak > known && !(speed.peak < autoDrive.proven * AUTO_BURST_BEYOND)) known = speed.peak;
     if (known && (Math.abs(known - kept.kbps) > kept.kbps * 0.1 || now - kept.at > AUTO_SPEED_REFRESH_MS)) keepAutoSpeed(known, now);
+    if (debug.qualitySwitching) return;
     const failed = autoDrive.tooMuch && known < autoDrive.tooMuch.kbps * AUTO_SPEED_HEADROOM ? allowed.indexOf(autoDrive.tooMuch.quality) : -1;
     const reachable = failed > 0 ? allowed.slice(0, failed) : allowed;
     const fit = known ? fitAutoQuality(reachable, kbpsOf, known) : 0;
@@ -7323,7 +7476,9 @@ const chrome = (() => {
       armFastResolve(pending);
       if (stats.playerState !== "ready") return;
       const target = nativeQuality() || nativeAutoQuality();
-      const playingId = Number(player.getDebug?.()?.qualityId) || 0;
+      const debug = player.getDebug?.();
+      if (debug?.qualitySwitching) return;
+      const playingId = Number(debug?.qualityId) || 0;
       if (target && playingId !== target) return;
       resolvedSwitchToken = pending;
       if (!confirmRenderedQuality(wrapper, pending, target || playingId)) {
@@ -7842,7 +7997,7 @@ const chrome = (() => {
           bans: bans.map((ban) => ({ ...ban }))
         }, null, 1);
       },
-      version: "2026.12.1.1"
+      version: "2026.12.9.1"
     })
   });
   publish();
@@ -8039,7 +8194,7 @@ const chrome = (() => {
     } catch (_error) {}
   }
   const stats = {
-    version: "2026.12.1.1",
+    version: "2026.12.9.1",
     architecture: "live-segment-ripper",
     mode: "live",
     quality: "Live",
@@ -8471,7 +8626,7 @@ const chrome = (() => {
       },
       getStats,
       getEvents: () => events.map((event) => ({ ...event })),
-      version: "2026.12.1.1"
+      version: "2026.12.9.1"
     })
   });
   publish();
@@ -8504,7 +8659,7 @@ const chrome = (() => {
   const replayOn = () => settingsLoaded && settings.enabled && settings.liveEnabled;
   const parallel = () => Math.min(16, Math.max(4, Math.trunc(Number(settings.concurrency)) || 8));
   const stats = {
-    version: "2026.12.1.1",
+    version: "2026.12.9.1",
     architecture: "replay-segment-ripper",
     mode: "live",
     playerState: "waiting",
@@ -9050,7 +9205,7 @@ const chrome = (() => {
       }),
       getStats,
       getEvents: () => events.map((event) => ({ ...event })),
-      version: "2026.12.1.1"
+      version: "2026.12.9.1"
     })
   });
   publish();
@@ -9059,7 +9214,7 @@ const chrome = (() => {
   "use strict";
   const CHANNEL = "__BILI_RANGE_ACCELERATOR_V1__";
   const THREAD_OPTIONS = Object.freeze([4, 8, 16, 32, 64, 128]);
-  const DEFAULTS = { enabled: true, liveEnabled: false, episodeEnabled: true, blockInternational: false, bufferAheadSeconds: 45, secondaryBuffer: false, audioAcceleration: true, autoQualityMax: 0, theme: "auto", concurrency: 8, autoConcurrency: true, takeover: "full", mode: "mainland", customHosts: [], floatingButton: true, floatingButtonLeft: null, floatingButtonTop: null, guideDone: false };
+  const DEFAULTS = { enabled: true, liveEnabled: false, episodeEnabled: true, blockInternational: false, bufferAheadSeconds: 45, secondaryBuffer: false, audioAcceleration: true, smoothQualitySwitch: true, autoQualityMax: 0, theme: "auto", concurrency: 8, autoConcurrency: true, takeover: "full", mode: "mainland", customHosts: [], floatingButton: true, floatingButtonLeft: null, floatingButtonTop: null, guideDone: false };
   const RETIRED_KEYS = ["statusNotice", "compatibilityMode", "volume", "danmaku", "danmakuFontSize", "subtitleLanguage", "subtitleLastLanguage", "btrOnboardingRevision", "errorNotices", "debugCategories", "debugNotices"];
   let latestSettings = { ...DEFAULTS };
   let loaded = false;
@@ -9073,6 +9228,7 @@ const chrome = (() => {
       bufferAheadSeconds: [30, 45, 90, 180].includes(Number(input?.bufferAheadSeconds)) ? Number(input.bufferAheadSeconds) : 45,
       secondaryBuffer: input?.secondaryBuffer === true,
       audioAcceleration: input?.audioAcceleration !== false,
+      smoothQualitySwitch: input?.smoothQualitySwitch !== false,
       autoQualityMax: [32, 64, 80, 116, 120].includes(Number(input?.autoQualityMax)) ? Number(input.autoQualityMax) : 0,
       theme: ["light", "dark"].includes(input?.theme) ? input.theme : "auto",
       concurrency: THREAD_OPTIONS.includes(threads) ? threads : 8,
