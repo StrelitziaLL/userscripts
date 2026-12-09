@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.3
+// @version      1.4
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.3: also dims pictures drawn by widgets like Work To Do (any SVG drawing at
+/* 1.4: checkboxes are NYU violet with a white tick when checked, with a clear
+   border when not (were a muddy dark green).
+   1.3: also dims pictures drawn by widgets like Work To Do (any SVG drawing at
    least 120 by 60px, anywhere on the page).
    1.2: the "nothing here" pictures (No Content Available, All Clear For Now) are
    dimmer and less colourful, so they don't glare on the dark page.
@@ -171,6 +173,31 @@ d2l-empty-state-simple {
 img[src*="illustration" i],
 [data-bdm-dim] {
     filter: brightness(0.6) saturate(0.5) !important;
+}
+/* Checkboxes: NYU violet with a white tick when checked, a clear grey border when not.
+   accent-color covers the browser's own checkboxes; the rest covers Brightspace's
+   home-made ones (drawn with a background picture). */
+input[type="checkbox"], input[type="radio"] {
+    accent-color: #57068c !important;
+    color-scheme: dark !important;
+}
+input[type="checkbox"]:not(:checked):not(:indeterminate) {
+    background-color: #26272c !important;
+    border-color: #8b9098 !important;
+}
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate {
+    background-color: #57068c !important;
+    border-color: #8f5cc7 !important;
+}
+input[type="checkbox"]:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M8.4 16.6c.6.6 1.5.6 2.1 0l8-8c.6-.6.6-1.5 0-2.1-.6-.6-1.5-.6-2.1 0l-6.9 7-1.9-1.9c-.6-.6-1.5-.6-2.1 0-.6.6-.6 1.5 0 2.1l2.9 2.9z'/%3E%3C/svg%3E") !important;
+}
+input[type="checkbox"]:indeterminate {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M7.5 11h9c.8 0 1.5.7 1.5 1.5s-.7 1.5-1.5 1.5h-9c-.8 0-1.5-.7-1.5-1.5S6.7 11 7.5 11z'/%3E%3C/svg%3E") !important;
+}
+input[type="checkbox"]:disabled {
+    opacity: 0.5 !important;
 }
 /* Photos, course images and video keep their real colours. */
 img, video {
