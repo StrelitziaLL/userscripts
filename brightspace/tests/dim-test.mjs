@@ -69,7 +69,7 @@ for (const [mode, dark] of [['always', true], ['off', false]]) {
   const ids = new Set(records.filter(r => r.w && r.h).map(r => r.id));
   const bad = check(records, dark);
   console.log(`${mode}: ${records.length} records, ${ids.size} drawings seen (${[...ids].sort().join(', ')})`);
-  if (ids.size < 9) { bad.push(`only ${ids.size} of 9 drawings became visible`); }
+  if (ids.size < 10) { bad.push(`only ${ids.size} of 10 drawings became visible`); }
   if (bad.length) { failed = true; console.log('  FAIL\n  ' + bad.join('\n  ')); }
   else console.log('  PASS');
 }

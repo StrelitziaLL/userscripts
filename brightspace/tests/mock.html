@@ -56,6 +56,26 @@ const actions = {
   },
   11() { stage.appendChild(svg('grows', 18, 18)); },
   14() { T['grows'].setAttribute('width', 300); T['grows'].setAttribute('height', 150); },
+  // A component's own ResizeObserver, on something deep in the page, adds an icon high up
+  // in the page while it reflows. The browser holds the size check for that icon until the
+  // next frame, so this frame is painted with whatever the script decided without layout.
+  17() {
+    let deep = stage;
+    for (let i = 0; i < 6; i++) deep = deep.appendChild(document.createElement('div'));
+    deep.style.width = '10px'; deep.style.height = '10px';
+    let fired = 0;
+    new ResizeObserver(() => {
+      if (++fired !== 2) return;
+      document.body.insertBefore(svg('icon-reflow', 16, 16), stage);
+      queueMicrotask(() => {               // the state painted this frame
+        const el = T['icon-reflow'], r = el.getBoundingClientRect();
+        window.__records.push({ frame, id: 'icon-reflow', w: Math.round(r.width), h: Math.round(r.height),
+          dimmed: getComputedStyle(el).filter !== 'none' });
+      });
+    }).observe(deep);
+    window.__deep = deep;
+  },
+  19() { window.__deep.style.width = '20px'; },
 };
 
 window.__records = [];

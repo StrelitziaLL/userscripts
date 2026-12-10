@@ -280,8 +280,20 @@ img, video {
       if (small !== el.hasAttribute('data-bdm-keep')) el.toggleAttribute('data-bdm-keep', small);
     }
   });
+  /* The size check can be held to the next frame when the page is busy resizing
+     things, so an icon that says how big it is (width/height, as Brightspace's icons
+     do) is marked straight away, without waiting for it. */
+  const declared = (el, prop) => {
+    const v = el.style[prop] || el.getAttribute(prop) || '';
+    return /^\s*[\d.]+(px)?\s*$/i.test(v) ? parseFloat(v) : NaN;
+  };
   const sized = new WeakSet();
-  const size = el => { if (!sized.has(el)) { sized.add(el); sizer.observe(el); } };
+  const size = el => {
+    if (sized.has(el)) return;
+    sized.add(el);
+    if (declared(el, 'width') < MIN_WIDTH || declared(el, 'height') < MIN_HEIGHT) el.setAttribute('data-bdm-keep', '');
+    sizer.observe(el);
+  };
   function findDrawings(node) {
     if (node.nodeType === 1 && node.matches(DRAWING)) size(node);
     if (node.querySelectorAll) node.querySelectorAll(DRAWING).forEach(size);
