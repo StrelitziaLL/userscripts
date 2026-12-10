@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.6
+// @version      1.7
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.5: the ticks in NYU's "Email notifications" widget are white on violet (were a
+/* 1.7: big pictures are dim from the moment they appear on a new page or sub-page (they
+   used to show bright for a couple of seconds first). Small icons are never dimmed.
+   1.5: the ticks in NYU's "Email notifications" widget are white on violet (were a
    faint dark tick on dark green).
    1.4: checkboxes are NYU violet with a white tick when checked, with a clear
    border when not (were a muddy dark green).
@@ -172,8 +174,7 @@ d2l-empty-state-simple {
 :host(d2l-state-illustrated) svg,
 :host(d2l-error-state-illustrated) svg,
 :is(d2l-empty-state-illustrated, d2l-state-illustrated, d2l-error-state-illustrated) [slot="illustration"],
-img[src*="illustration" i],
-[data-bdm-dim] {
+img[src*="illustration" i] {
     filter: brightness(0.6) saturate(0.5) !important;
 }
 /* Checkboxes: NYU violet with a white tick when checked, a clear grey border when not.
@@ -244,31 +245,68 @@ img, video {
 
   /* ---------------- other drawings ----------------
      Some widgets (like Work To Do) draw their pictures their own way, not with the
-     components above. So every 2 seconds while dark, look through the page and every
-     component inside it for drawings: SVG pictures (inline, or as an <img>) at least
-     120 by 60px. Icons are much smaller and photos aren't SVG, so neither is touched.
-     The mark does nothing by itself: only the dark style above dims marked drawings,
-     so they go back to normal when the page is light. */
+     components above. Every drawing (an SVG picture, inline or as an <img>) is dimmed
+     by default, so none can ever show up bright. Then, the moment the browser knows
+     each drawing's size but before it puts it on screen, the small ones (icons, the
+     NYU logo: under 120 by 60px) are marked to be left alone, so they never show dim
+     either. Photos aren't SVG, so they're never touched. The rule lives in its own
+     style sheet, added to the page and to every component, and switched off while
+     the page is light. */
   const MIN_WIDTH = 120, MIN_HEIGHT = 60;   // wide, flat logos (like "D2L Brightspace") stay as they are
-  const isSvgImg = el => el.tagName === 'IMG' && /\.svg(?:[?#]|$)|^data:image\/svg/i.test(el.currentSrc || el.src);
-  function markDrawings(root) {
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) markDrawings(el.shadowRoot);
-      if (el.hasAttribute('data-bdm-dim')) continue;
-      const drawing = isSvgImg(el) || (el.tagName.toLowerCase() === 'svg' && !el.parentElement?.closest('svg'));
-      if (!drawing) continue;
-      const box = el.getBoundingClientRect();
-      if (box.width >= MIN_WIDTH && box.height >= MIN_HEIGHT) el.setAttribute('data-bdm-dim', '');
+  const DRAWING = 'svg:not(svg svg), img[src*=".svg" i], img[src^="data:image/svg" i]';
+  const dimSheet = new CSSStyleSheet();
+  dimSheet.replaceSync(`:is(${DRAWING}):not([data-bdm-keep]):not([src*="notifications/icons/" i]) {
+    filter: brightness(0.6) saturate(0.5) !important;
+}`);
+  dimSheet.disabled = true;
+  const withDim = list => (list.includes(dimSheet) ? list : [...list, dimSheet]);
+  function addDimSheet(root) {
+    try { root.adoptedStyleSheets = withDim(Array.from(root.adoptedStyleSheets)); } catch (e) { log('style sheet error', e); }
+  }
+  // Components (Brightspace's are built with Lit) replace their whole style sheet list
+  // after they're created; put this sheet back in whenever that happens.
+  for (const proto of [Document.prototype, ShadowRoot.prototype]) {
+    const d = Object.getOwnPropertyDescriptor(proto, 'adoptedStyleSheets');
+    if (!d || !d.set) continue;
+    Object.defineProperty(proto, 'adoptedStyleSheets', {
+      ...d, set(list) { d.set.call(this, withDim(Array.from(list))); },
+    });
+  }
+
+  // Runs after layout, before paint: mark the small drawings to stay as they are.
+  const sizer = new ResizeObserver(entries => {
+    for (const { target: el, borderBoxSize: [box] } of entries) {
+      const small = box.inlineSize < MIN_WIDTH || box.blockSize < MIN_HEIGHT;
+      if (small !== el.hasAttribute('data-bdm-keep')) el.toggleAttribute('data-bdm-keep', small);
     }
+  });
+  const sized = new WeakSet();
+  const size = el => { if (!sized.has(el)) { sized.add(el); sizer.observe(el); } };
+  function findDrawings(node) {
+    if (node.nodeType === 1 && node.matches(DRAWING)) size(node);
+    if (node.querySelectorAll) node.querySelectorAll(DRAWING).forEach(size);
   }
-  let scanTimer = 0;
-  function scanDrawings(run) {
-    clearInterval(scanTimer);
-    if (!run) return;
-    const scan = () => { if (!document.hidden && document.body) try { markDrawings(document); } catch (e) { log('scan error', e); } };
-    scan();
-    scanTimer = setInterval(scan, 2000);
+  const watcher = new MutationObserver(records => {
+    for (const r of records) {
+      if (r.type === 'attributes') { if (r.target.matches(DRAWING)) size(r.target); }
+      else for (const n of r.addedNodes) findDrawings(n);
+    }
+  });
+  function watchRoot(root) {
+    addDimSheet(root);
+    watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    findDrawings(root);
   }
+  // Every component made from now on.
+  const attachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) {
+    const root = attachShadow.call(this, init);
+    watchRoot(root);
+    return root;
+  };
+  watchRoot(document);
+  // Any component that already exists (normally none this early).
+  document.querySelectorAll('*').forEach(el => { if (el.shadowRoot) watchRoot(el.shadowRoot); });
 
   /* ---------------- when to be dark ---------------- */
 
@@ -310,7 +348,7 @@ img, video {
     on = want;
     try { if (on) DR.enable(THEME, FIX); else DR.disable(); }
     catch (e) { log('error', e); }
-    scanDrawings(on);
+    dimSheet.disabled = !on;
     log(on ? 'dark' : 'light', '(mode: ' + mode + ', Chrome dark: ' + systemDark() + ', frame: ' + !isTop + ')');
   }
 
