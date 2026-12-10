@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Brightspace mock</title></head>
+<body style="margin:0">
+<!-- Present when the page is first parsed (a fresh page load). -->
+<svg id="big-svg" width="300" height="150"><rect width="100%" height="100%" fill="#ffd"/></svg>
+<svg id="icon-svg" width="18" height="18"><rect width="100%" height="100%" fill="#ffd"/></svg>
+<div id="stage"></div>
+<div id="sentinel" style="height:1px;width:1px"></div>
+<script>
+/* Builds the page the way Brightspace does (web components, late pictures) and records,
+   every frame, what is about to be painted: the recording runs in a ResizeObserver,
+   which comes after layout and after the dark-mode script's own ResizeObserver, just
+   before paint. window.__records = [{frame, id, w, h, dimmed}]. */
+const NS = 'http://www.w3.org/2000/svg';
+const T = {};                    // id -> element (also those in closed shadow roots)
+T['big-svg'] = document.getElementById('big-svg');
+T['icon-svg'] = document.getElementById('icon-svg');
+const stage = document.getElementById('stage');
+const svg = (id, w, h) => {
+  const s = document.createElementNS(NS, 'svg');
+  s.setAttribute('width', w); s.setAttribute('height', h);
+  s.innerHTML = '<rect width="100%" height="100%" fill="#ffd"/>';
+  T[id] = s; return s;
+};
+const svgUrl = (w, h) => 'data:image/svg+xml,' + encodeURIComponent(
+  `<svg xmlns="${NS}" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#ffd"/></svg>`);
+
+customElements.define('mock-lit', class extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const root = this.attachShadow({ mode: 'open' });
+    const own = new CSSStyleSheet(); own.replaceSync(':host{display:block}');
+    root.adoptedStyleSheets = [own];          // what Lit does: replaces the whole list
+    root.appendChild(svg('lit-like', 260, 130));
+  }
+});
+
+let frame = 0;
+const actions = {
+  3() {
+    const host = stage.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.append(svg('big-in-shadow', 240, 120), svg('icon-in-shadow', 20, 20));
+  },
+  5() {
+    const host = stage.appendChild(document.createElement('div'));
+    host.attachShadow({ mode: 'closed' }).append(svg('closed-root', 200, 100));
+  },
+  7() { stage.appendChild(document.createElement('mock-lit')); },
+  9() {
+    const big = stage.appendChild(document.createElement('img'));
+    const icon = stage.appendChild(document.createElement('img'));
+    T['late-img'] = big; T['icon-img'] = icon;
+    setTimeout(() => { big.src = svgUrl(400, 200); icon.src = svgUrl(16, 16); }, 30);
+  },
+  11() { stage.appendChild(svg('grows', 18, 18)); },
+  14() { T['grows'].setAttribute('width', 300); T['grows'].setAttribute('height', 150); },
+};
+
+window.__records = [];
+window.__done = false;
+const sentinel = document.getElementById('sentinel');
+new ResizeObserver(() => {
+  for (const [id, el] of Object.entries(T)) {
+    const r = el.getBoundingClientRect();
+    window.__records.push({ frame, id, w: Math.round(r.width), h: Math.round(r.height),
+      dimmed: getComputedStyle(el).filter !== 'none' });
+  }
+}).observe(sentinel);
+
+function tick() {
+  frame++;
+  sentinel.style.width = (frame % 2 + 1) + 'px';   // make the recorder fire this frame
+  if (actions[frame]) actions[frame]();
+  if (frame < 45) requestAnimationFrame(tick); else window.__done = true;
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
