@@ -121,14 +121,15 @@
     }
 
     return {
-      async acquireLease() {
+      async acquireLease(isCancelled = () => false) {
         for (;;) {
+          if (isCancelled()) { queued = false; return false; }
           const lease = store.get('scanLease');
           if (!lease || lease.tabId === tabId || now() - lease.heartbeat > leaseMs) {
             holding = true;
             beat();
             queued = false;
-            return;
+            return true;
           }
           queued = true;
           await sleep(LEASE_POLL_MS);
@@ -279,11 +280,129 @@
     for (const id of await api.artistIds(route.userId, route.category)) yield { id };
   }
 
+  // ---------- scanning and ranking ----------
+
+  function isHidden(w, prefs) {
+    if (prefs.mode === 'safe' && w.xRestrict > 0) return true;
+    if (prefs.mode === 'r18' && !(w.xRestrict > 0)) return true;
+    if (!prefs.showR18 && w.xRestrict > 0) return true;
+    if (prefs.hideAI && w.aiType === 2) return true;
+    if (prefs.mutedUsers.has(String(w.userId))) return true;
+    return (w.tags || []).some((t) => prefs.mutedTags.has(t));
+  }
+
+  function rank(works) {
+    return [...works].sort((a, b) => (b.bookmarkCount - a.bookmarkCount) || (Date.parse(b.createDate) - Date.parse(a.createDate)));
+  }
+
+  const UPDATE_MS = 250;
+  const MAX_TRIES = 2;
+
+  function createScan({ candidates, api, cache, pacer, prefs, limit, concurrency = 4, onUpdate }) {
+    const visible = [];
+    let scanned = 0;
+    let claimed = 0;
+    let exhausted = false;
+    let stopped = false;
+    let phase = 'scanning';
+    let timer = null;
+    let sorted = [];
+    let dirty = true;
+    let donePromise;
+
+    function ranked() {
+      if (dirty) { sorted = rank(visible); dirty = false; }
+      return sorted;
+    }
+    function status() {
+      if (stopped) return 'stopped';
+      if (phase === 'scanning') {
+        const st = pacer.state();
+        if (st.queued) return 'queued';
+        if (st.coolingUntil > Date.now()) return 'cooling';
+      }
+      return phase;
+    }
+    function state() {
+      return { ranked: ranked(), scanned, limit, exhausted, status: status() };
+    }
+    function update(now) {
+      if (stopped) return;
+      if (now) { clearTimeout(timer); timer = null; onUpdate(state()); return; }
+      if (!timer) timer = setTimeout(() => { timer = null; if (!stopped) onUpdate(state()); }, UPDATE_MS);
+    }
+    function add(w) {
+      scanned++;
+      if (w && !isHidden(w, prefs)) { visible.push(w); dirty = true; }
+      update(false);
+    }
+
+    async function lookUp(id) {
+      for (let tries = 0; ; ) {
+        await pacer.take();
+        if (stopped) return undefined;
+        try {
+          const w = await api.illust(id);
+          pacer.reportOk();
+          return w;
+        } catch (e) {
+          if (e instanceof RateLimitError) { pacer.reportRateLimited(); update(true); continue; }
+          if (++tries >= MAX_TRIES) return null;
+        }
+      }
+    }
+
+    async function worker() {
+      while (!stopped && claimed < limit) {
+        claimed++;
+        const { value, done } = await candidates.next();
+        if (stopped) return;
+        if (done) { exhausted = true; claimed--; return; }
+        const hit = cache.get(value.id);
+        if (hit) { add(hit); continue; }
+        const w = await lookUp(value.id);
+        if (stopped) return;
+        if (w) cache.set(w);
+        add(w);
+      }
+    }
+
+    async function run() {
+      phase = 'scanning';
+      update(true);
+      const got = await pacer.acquireLease(() => stopped);
+      if (stopped || !got) { if (got) pacer.releaseLease(); return; }
+      update(true);
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      pacer.releaseLease();
+      if (cache.flush) cache.flush();
+      if (stopped) return;
+      phase = exhausted ? 'done' : 'paused';
+      update(true);
+    }
+
+    donePromise = run();
+    return {
+      get done() { return donePromise; },
+      state,
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(timer);
+        timer = null;
+      },
+      extend(n) {
+        limit += n;
+        if (!stopped && (phase === 'paused')) donePromise = run();
+      },
+    };
+  }
+
   // ---------- exports / start ----------
 
   const exported = {
     parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError,
-    TIERS, tagCandidates, artistCandidates,
+    TIERS, tagCandidates, artistCandidates, isHidden, rank, createScan,
   };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;

@@ -67,3 +67,14 @@ test('take() waits out a cool-down set by another tab', async () => {
   await p.take();
   assert.ok(c.now() >= 60000);
 });
+test('acquireLease gives up when the caller cancels', async () => {
+  const store = fakeStore(); const c = clock();
+  store.set('scanLease', { tabId: 'B', heartbeat: 0 });
+  const p = createPacer({ store, now: c.now, sleep: async (ms) => { c.advance(ms); await flushMicro(); }, tabId: 'A', leaseMs: 1e12 });
+  let cancel = false;
+  const done = p.acquireLease(() => cancel);
+  await flushMicro();
+  cancel = true;
+  assert.equal(await done, false);
+  assert.equal(store.get('scanLease').tabId, 'B');
+});
