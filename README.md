@@ -32,6 +32,12 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 | GiriGiri (Open in Same Tab) | GiriGiri links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js) |
 | GiriGiri (Faster Video Loading) | Videos on ani.girigirilove.com buffer faster: downloads the next pieces of the video in parallel, like Bilibili Thread Ripper | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js) |
 
+## Pixiv (`pixiv/`)
+
+| Script | What it does | Install |
+|---|---|---|
+| Pixiv: sort by popularity | Tag searches and artist pages on pixiv sorted by bookmarks, like Premium's Popular sort, without Premium. Checks each work's bookmarks gently in the background (the first visit to a big tag fills in over a few minutes) and remembers them for a week; follows your pixiv R-18, AI and mute settings | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/pixiv/pixiv-popular-sort.user.js) |
+
 ## Releasing a change
 
 1. Edit the `.user.js` file in its site folder.

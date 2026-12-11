@@ -85,7 +85,9 @@ test('rate halves on a rate limit and creeps back up after successes', () => {
   assert.equal(p.rate(), 1.5);
   hit(); hit(); hit();
   assert.equal(p.rate(), 0.5);
-  for (let i = 0; i < 25; i++) p.reportOk();
+  for (let i = 0; i < 99; i++) p.reportOk();
+  assert.equal(p.rate(), 0.5, 'not yet');
+  p.reportOk();
   assert.equal(p.rate(), 0.75);
   const other = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'B', ratePerSec: 3 });
   assert.equal(other.rate(), 0.75, 'the learned rate is shared across tabs');
@@ -119,6 +121,6 @@ test('defaults: 1 lookup per second, between 0.25 and 2', () => {
   const hit = () => { c.advance(Math.max(0, store.get('coolUntil', 0) - c.now())); p.reportRateLimited(); };
   for (let i = 0; i < 5; i++) hit();
   assert.equal(p.rate(), 0.25);
-  for (let i = 0; i < 25 * 20; i++) p.reportOk();
+  for (let i = 0; i < 100 * 20; i++) p.reportOk();
   assert.equal(p.rate(), 2);
 });

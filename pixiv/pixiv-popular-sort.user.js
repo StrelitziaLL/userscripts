@@ -109,7 +109,7 @@
   const COOL_BASE_MS = 5 * 60000;
   const COOL_MAX_MS = 30 * 60000;
   const LEASE_POLL_MS = 1000;
-  const RATE_STEP_OKS = 25;
+  const RATE_STEP_OKS = 100;
   const RATE_STEP = 0.25;
 
   function createPacer({ store, now = Date.now, sleep, tabId, ratePerSec = 1, minRate = 0.25, maxRate = 2, leaseMs = 10000 }) {
