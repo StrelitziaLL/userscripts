@@ -226,9 +226,65 @@
     };
   }
 
+  // ---------- candidates ----------
+  // Which works to look up, best guesses first. Small tags are read in full; big ones start
+  // with pixiv's free popular picks and fan-made "Nusers入り" tags, which reach across the
+  // whole history, then the newest works.
+
+  const TIERS = [100000, 50000, 30000, 20000, 10000, 5000, 1000, 500, 100];
+  const PAGE_SIZE = 60;
+  const NEWEST_SHARE = 0.2;
+
+  async function* searchPages(api, params, first) {
+    for (let p = 1; ; p++) {
+      const r = p === 1 && first ? first : await api.search({ ...params, p });
+      if (!r.works.length) return;
+      yield* r.works;
+      if (p >= Math.ceil(r.total / PAGE_SIZE)) return;
+    }
+  }
+
+  async function* tierPages(api, route) {
+    for (const n of TIERS) {
+      yield* searchPages(api, { word: `${route.tag} ${n}users入り`, mode: route.mode, type: route.type, sMode: 's_tag' });
+    }
+  }
+
+  async function* tagCandidates(api, route, budget) {
+    const plain = { word: route.tag, mode: route.mode, type: route.type, sMode: route.sMode };
+    const first = await api.search({ ...plain, p: 1 });
+    const newest = searchPages(api, plain, first);
+    if (first.total <= budget) { yield* newest; return; }
+
+    const seen = new Set();
+    let count = 0;
+    const fresh = (w) => { if (seen.has(w.id)) return false; seen.add(w.id); count++; return true; };
+    async function* drain(it, until) {
+      while (count < until) {
+        const { value, done } = await it.next();
+        if (done) return;
+        if (fresh(value)) yield value;
+      }
+    }
+
+    for (const w of first.popular) if (fresh(w)) yield w;
+    const tiers = tierPages(api, route);
+    yield* drain(tiers, Math.ceil(budget * (1 - NEWEST_SHARE)));
+    yield* drain(newest, budget);
+    yield* drain(tiers, Infinity);
+    yield* drain(newest, Infinity);
+  }
+
+  async function* artistCandidates(api, route) {
+    for (const id of await api.artistIds(route.userId, route.category)) yield { id };
+  }
+
   // ---------- exports / start ----------
 
-  const exported = { parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError };
+  const exported = {
+    parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError,
+    TIERS, tagCandidates, artistCandidates,
+  };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;
   }
