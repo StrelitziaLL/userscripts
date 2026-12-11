@@ -99,9 +99,81 @@
     };
   }
 
+  // ---------- cross-tab pacing ----------
+  // Only one pixiv tab scans at a time (a lease kept fresh by a heartbeat), lookups are
+  // spaced to ratePerSec, and a rate-limit answer from pixiv pauses every tab.
+
+  const COOL_BASE_MS = 60000;
+  const COOL_MAX_MS = 600000;
+  const LEASE_POLL_MS = 1000;
+
+  function createPacer({ store, now = Date.now, sleep, tabId, ratePerSec = 5, leaseMs = 10000 }) {
+    let queued = false;
+    let holding = false;
+    let lastBeat = 0;
+    let nextSlot = 0;
+    let chain = Promise.resolve();
+
+    function beat() {
+      if (!holding) return;
+      lastBeat = now();
+      store.set('scanLease', { tabId, heartbeat: lastBeat });
+    }
+
+    return {
+      async acquireLease() {
+        for (;;) {
+          const lease = store.get('scanLease');
+          if (!lease || lease.tabId === tabId || now() - lease.heartbeat > leaseMs) {
+            holding = true;
+            beat();
+            queued = false;
+            return;
+          }
+          queued = true;
+          await sleep(LEASE_POLL_MS);
+        }
+      },
+      releaseLease() {
+        const lease = store.get('scanLease');
+        if (holding && lease && lease.tabId === tabId) store.del('scanLease');
+        holding = false;
+      },
+      heartbeat() {
+        if (now() - lastBeat >= leaseMs / 2) beat();
+      },
+      take() {
+        const run = async () => {
+          for (;;) {
+            const cool = store.get('coolUntil', 0);
+            if (now() < cool) { this.heartbeat(); await sleep(Math.min(cool - now(), leaseMs / 2)); continue; }
+            if (now() < nextSlot) { await sleep(nextSlot - now()); continue; }
+            break;
+          }
+          nextSlot = now() + 1000 / ratePerSec;
+          this.heartbeat();
+        };
+        const p = chain.then(run);
+        chain = p.catch(() => {});
+        return p;
+      },
+      reportRateLimited() {
+        const streak = store.get('coolStreak', 0) + 1;
+        store.set('coolStreak', streak);
+        store.set('coolUntil', now() + Math.min(COOL_BASE_MS * 2 ** (streak - 1), COOL_MAX_MS));
+      },
+      reportOk() {
+        if (store.get('coolStreak', 0)) store.set('coolStreak', 0);
+      },
+      state() {
+        return { queued, coolingUntil: store.get('coolUntil', 0) };
+      },
+    };
+  }
+
   // ---------- exports / start ----------
 
-  const exported = { parseRoute, routeKey, createCountCache };
+  const exported = { parseRoute, routeKey, createCountCache, createPacer };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;
   }
