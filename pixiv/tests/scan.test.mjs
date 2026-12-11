@@ -30,8 +30,8 @@ test('rank: most bookmarks first, newest first on ties', () => {
 
 async function* gen(ids) { for (const id of ids) yield { id: String(id) }; }
 function fakePacer() {
-  return { taken: 0, limited: 0, async acquireLease() { return true; }, releaseLease() {}, heartbeat() {},
-    async take() { this.taken++; }, reportRateLimited() { this.limited++; }, reportOk() {}, state: () => ({ queued: false, coolingUntil: 0 }) };
+  return { taken: 0, limited: 0, released: 0, async acquireLease() { return () => { this.released++; }; },
+    async take() { this.taken++; }, reportRateLimited() { this.limited++; return true; }, reportOk() {}, state: () => ({ queued: false, coolingUntil: 0 }) };
 }
 function fakeApi(map) {
   const calls = [];
@@ -113,7 +113,7 @@ test('scan: onUpdate is throttled', async () => {
 });
 test('scan: stop() while queued behind another tab makes no requests', async () => {
   let cancelled;
-  const pacer = { ...fakePacer(), async acquireLease(isCancelled) { while (!isCancelled()) await new Promise((r) => setImmediate(r)); return false; } };
+  const pacer = { ...fakePacer(), async acquireLease({ isCancelled }) { while (!isCancelled()) await new Promise((r) => setImmediate(r)); return null; } };
   const api = fakeApi({});
   const s = createScan({ candidates: gen([1]), api, cache: newCache(), pacer, prefs: prefs(), limit: 10, onUpdate() {} });
   await new Promise((r) => setImmediate(r));
@@ -150,4 +150,57 @@ test('scan: state reports when a cool-down ends', async () => {
   const s = createScan({ candidates: gen([]), api: fakeApi({}), cache: newCache(), pacer, prefs: prefs(), limit: 10, onUpdate() {} });
   assert.ok(s.state().coolingUntil > Date.now());
   s.stop();
+});
+
+test('scan: shows "queued" while another tab holds the lock, and releases its own lock when done', async () => {
+  let queued = false; let let_go;
+  const gate = new Promise((r) => { let_go = r; });
+  const base = fakePacer();
+  const pacer = { ...base, state: () => ({ queued, coolingUntil: 0 }),
+    async acquireLease({ onQueued }) { queued = true; onQueued(); await gate; queued = false; return () => { base.released++; }; } };
+  const seen = [];
+  const s = createScan({ candidates: gen([1]), api: fakeApi({}), cache: newCache(), pacer, prefs: prefs(), limit: 10, onUpdate: (st) => seen.push(st.status) });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(seen.includes('queued'), `statuses: ${seen}`);
+  let_go();
+  await s.done;
+  assert.equal(s.state().status, 'done');
+  assert.equal(base.released, 1);
+});
+test('scan: after Stop, extend() resumes the scan', async () => {
+  let release; const gate = new Promise((r) => { release = r; });
+  const calls = [];
+  const api = { async illust(id) { calls.push(id); if (calls.length === 2) await gate; return work(id); } };
+  const s = createScan({ candidates: gen([1, 2, 3, 4]), api, cache: newCache(), pacer: fakePacer(), prefs: prefs(), limit: 100, concurrency: 1, onUpdate() {} });
+  while (calls.length < 2) await new Promise((r) => setImmediate(r));
+  s.stop();
+  release();
+  await s.done;
+  assert.equal(s.state().status, 'stopped');
+  s.extend(10);
+  await s.done;
+  assert.equal(s.state().status, 'done');
+  assert.deepEqual(s.state().ranked.map((w) => w.id).sort(), ['1', '2', '3', '4'], 'the work cut off by Stop is checked on resume');
+});
+test('scan: three cool-downs in a row stop the scan as blocked; extend() tries again', async () => {
+  let fail = true;
+  const api = { calls: 0, async illust(id) { this.calls++; if (fail) throw new RateLimitError('429'); return work(id); } };
+  const s = createScan({ candidates: gen([1, 2]), api, cache: newCache(), pacer: fakePacer(), prefs: prefs(), limit: 10, concurrency: 1, onUpdate() {} });
+  await s.done;
+  assert.equal(s.state().status, 'blocked');
+  assert.equal(api.calls, 3);
+  fail = false;
+  s.extend(0);
+  await s.done;
+  assert.equal(s.state().status, 'done');
+  assert.equal(s.state().ranked.length, 2);
+});
+test('scan: a work that keeps being refused is skipped after 3 tries', async () => {
+  const pacer = { ...fakePacer(), reportRateLimited() { this.limited++; return false; } };
+  const api = { async illust(id) { if (id === '1') throw new RateLimitError('403'); return work(id); } };
+  const s = createScan({ candidates: gen([1, 2]), api, cache: newCache(), pacer, prefs: prefs(), limit: 10, concurrency: 1, onUpdate() {} });
+  await s.done;
+  assert.equal(pacer.limited, 3);
+  assert.deepEqual(s.state().ranked.map((w) => w.id), ['2']);
+  assert.equal(s.state().scanned, 2);
 });

@@ -63,3 +63,14 @@ test('429 and 403 raise RateLimitError; other failures raise Error', async () =>
   await assert.rejects(createApi(fakeFetch([[/search/, [403, {}]]])).search({ word: 'x', mode: 'all', type: 'all', sMode: 's_tag', p: 1 }), RateLimitError);
   await assert.rejects(createApi(fakeFetch([[/search/, [500, {}]]])).search({ word: 'x', mode: 'all', type: 'all', sMode: 's_tag', p: 1 }), (e) => !(e instanceof RateLimitError));
 });
+test('illust: a 403 with pixiv\'s JSON error means the work is unavailable, not a rate limit', async () => {
+  assert.equal(await createApi(fakeFetch([[/illust/, [403, { error: true, message: '', body: [] }]]])).illust('1'), null);
+  await assert.rejects(createApi(fakeFetch([[/illust/, [403, {}]]])).illust('1'), RateLimitError);
+});
+test('search passes pixiv filters through, encoded', async () => {
+  const f = fakeFetch([[/search/, [200, fx('search')]]]);
+  await createApi(f).search({ word: 'x', mode: 'all', type: 'all', sMode: 's_tag', p: 1, extra: { scd: '2024-01-01', tool: 'CLIP STUDIO PAINT' } });
+  const u = new URL(f.calls[0], 'https://www.pixiv.net');
+  assert.equal(u.searchParams.get('scd'), '2024-01-01');
+  assert.equal(u.searchParams.get('tool'), 'CLIP STUDIO PAINT');
+});

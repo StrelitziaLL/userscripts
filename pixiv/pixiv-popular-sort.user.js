@@ -29,6 +29,9 @@
     return Number.isFinite(p) && p >= 1 ? p : 1;
   }
 
+  const S_MODES = ['s_tag', 's_tag_full', 's_tc'];
+  const EXTRA_PARAMS = ['ai_type', 'ecd', 'hgt', 'hlt', 'ratio', 'scd', 'tool', 'wgt', 'wlt'];
+
   function parseRoute(url) {
     let u;
     try { u = new URL(url, 'https://www.pixiv.net'); } catch { return null; }
@@ -38,9 +41,12 @@
       let tag;
       try { tag = decodeURIComponent(parts[1]); } catch { return null; }
       const mode = ['safe', 'r18'].includes(u.searchParams.get('mode')) ? u.searchParams.get('mode') : 'all';
+      const extra = {};
+      for (const k of EXTRA_PARAMS) if (u.searchParams.get(k)) extra[k] = u.searchParams.get(k);
+      const sMode = u.searchParams.get('s_mode');
       return {
         kind: 'tag', tag, mode, type: TAG_TABS[parts[2]],
-        sMode: u.searchParams.get('s_mode') || 's_tag', page: pageParam(u.searchParams),
+        sMode: S_MODES.includes(sMode) ? sMode : 's_tag', page: pageParam(u.searchParams), extra,
       };
     }
     if (parts[0] === 'users' && /^\d+$/.test(parts[1] || '') && parts.length === 3 && ARTIST_TABS[parts[2]]) {
@@ -60,7 +66,8 @@
   const CACHE_PREFIX = 'c:';
   const WORK_FIELDS = ['bookmarkCount', 'createDate', 'xRestrict', 'aiType', 'userId', 'tags', 'title', 'userName', 'url', 'pageCount', 'illustType'];
 
-  function createCountCache({ store, now = Date.now, maxAgeMs = 7 * 86400e3, maxEntries = 50000 }) {
+  // ~15,000 works is about 1.5 MB of userscript storage.
+  function createCountCache({ store, now = Date.now, maxAgeMs = 7 * 86400e3, maxEntries = 15000 }) {
     const pending = new Map();
     let count = store.keys().filter((k) => k.startsWith(CACHE_PREFIX)).length;
 
@@ -74,7 +81,11 @@
     return {
       get(id) {
         id = String(id);
-        return decode(id, pending.has(id) ? pending.get(id) : store.get(CACHE_PREFIX + id));
+        if (pending.has(id)) return decode(id, pending.get(id));
+        const row = store.get(CACHE_PREFIX + id);
+        const w = decode(id, row);
+        if (row !== undefined && !w) { store.del(CACHE_PREFIX + id); count--; }
+        return w;
       },
       set(w) {
         pending.set(String(w.id), [now(), ...WORK_FIELDS.map((f) => w[f])]);
@@ -89,8 +100,9 @@
           const all = store.keys().filter((k) => k.startsWith(CACHE_PREFIX))
             .map((k) => [k, (store.get(k) || [0])[0]])
             .sort((a, b) => a[1] - b[1]);
-          for (const [k] of all.slice(0, all.length - maxEntries)) store.del(k);
-          count = Math.min(all.length, maxEntries);
+          const keep = Math.floor(maxEntries * 0.9);
+          for (const [k] of all.slice(0, Math.max(0, all.length - keep))) store.del(k);
+          count = Math.min(all.length, keep);
         }
       },
       clear() {
@@ -102,76 +114,92 @@
   }
 
   // ---------- cross-tab pacing ----------
-  // Only one pixiv tab scans at a time (a lease kept fresh by a heartbeat). Lookups are
-  // spaced to a learned rate shared by all tabs: halved whenever pixiv says "too many
-  // requests" (which also pauses every tab for a while), raised slowly after successes.
+  // Only one pixiv tab scans at a time: a Web Lock, which the browser frees by itself when a
+  // tab closes or crashes. Lookups from all tabs share, through storage, a rate (halved when
+  // pixiv says "too many requests", recovering slowly and never above 1 per second), a cap
+  // per 10 minutes, and a cool-down after each rate limit.
 
-  const COOL_BASE_MS = 5 * 60000;
-  const COOL_MAX_MS = 30 * 60000;
-  const LEASE_POLL_MS = 1000;
-  const RATE_STEP_OKS = 100;
+  const LOCK_NAME = 'pixiv-popular-sort-scan';
+  const COOL_BASE_MS = 10 * 60000;
+  const COOL_MAX_MS = 40 * 60000;
+  const RATE_STEP_OKS = 200;
   const RATE_STEP = 0.25;
+  const BUCKET_MS = 60000;
+  const CANCEL_POLL_MS = 1000;
 
-  function createPacer({ store, now = Date.now, sleep, tabId, ratePerSec = 1, minRate = 0.25, maxRate = 2, leaseMs = 10000 }) {
+  function createPacer({ store, now = Date.now, sleep, locks, ratePerSec = 1, minRate = 0.25, maxRate = 1, windowMs = 600000, windowMax = 400 }) {
     let queued = false;
     let oks = 0;
-    const rate = () => store.get('rate', ratePerSec);
-    let holding = false;
-    let lastBeat = 0;
     let nextSlot = 0;
     let chain = Promise.resolve();
+    const rate = () => Math.min(maxRate, store.get('rate', ratePerSec));
 
-    function beat() {
-      if (!holding) return;
-      lastBeat = now();
-      store.set('scanLease', { tabId, heartbeat: lastBeat });
+    function buckets() {
+      const cutoff = now() - windowMs;
+      return (store.get('window', []) || []).filter(([t]) => t + BUCKET_MS > cutoff);
+    }
+    function windowCount() { return buckets().reduce((n, [, c]) => n + c, 0); }
+    function countOne() {
+      const b = buckets();
+      const slot = Math.floor(now() / BUCKET_MS) * BUCKET_MS;
+      const last = b[b.length - 1];
+      if (last && last[0] === slot) last[1]++; else b.push([slot, 1]);
+      store.set('window', b);
     }
 
     return {
-      async acquireLease(isCancelled = () => false) {
-        for (;;) {
-          if (isCancelled()) { queued = false; return false; }
-          const lease = store.get('scanLease');
-          if (!lease || lease.tabId === tabId || now() - lease.heartbeat > leaseMs) {
-            holding = true;
-            beat();
-            queued = false;
-            return true;
-          }
+      // Resolves to a release function once this scan may run, or null if cancelled first.
+      async acquireLease({ isCancelled = () => false, onQueued = () => {} } = {}) {
+        let release;
+        const held = new Promise((r) => { release = r; });
+        let granted = false;
+        const grant = () => { granted = true; return held; };
+        const free = await new Promise((resolve) => {
+          locks.request(LOCK_NAME, { ifAvailable: true }, (lock) => { if (!lock) { resolve(false); return null; } resolve(true); return grant(); });
+        });
+        if (!free) {
           queued = true;
-          await sleep(LEASE_POLL_MS);
+          onQueued();
+          const ac = new AbortController();
+          const waiting = locks.request(LOCK_NAME, { signal: ac.signal }, grant).catch(() => {});
+          let done = false;
+          waiting.then(() => { done = true; });
+          while (!granted && !done) {
+            if (isCancelled()) { ac.abort(); queued = false; return null; }
+            await sleep(CANCEL_POLL_MS);
+          }
+          queued = false;
+          if (!granted) return null;
         }
-      },
-      releaseLease() {
-        const lease = store.get('scanLease');
-        if (holding && lease && lease.tabId === tabId) store.del('scanLease');
-        holding = false;
-      },
-      heartbeat() {
-        if (now() - lastBeat >= leaseMs / 2) beat();
+        let released = false;
+        return () => { if (!released) { released = true; release(); } };
       },
       take() {
         const run = async () => {
           for (;;) {
             const cool = store.get('coolUntil', 0);
-            if (now() < cool) { this.heartbeat(); await sleep(Math.min(cool - now(), leaseMs / 2)); continue; }
+            if (now() < cool) { await sleep(cool - now()); continue; }
             if (now() < nextSlot) { await sleep(nextSlot - now()); continue; }
+            const b = buckets();
+            if (b.reduce((n, [, c]) => n + c, 0) >= windowMax) { await sleep(b[0][0] + BUCKET_MS + windowMs - now()); continue; }
             break;
           }
           nextSlot = now() + 1000 / rate();
-          this.heartbeat();
+          countOne();
         };
         const p = chain.then(run);
         chain = p.catch(() => {});
         return p;
       },
+      // True when this starts a new cool-down; reports inside a running one are the same burst.
       reportRateLimited() {
-        if (now() < store.get('coolUntil', 0)) return; // already cooling: same burst
+        if (now() < store.get('coolUntil', 0)) return false;
         const streak = store.get('coolStreak', 0) + 1;
         store.set('coolStreak', streak);
         store.set('coolUntil', now() + Math.min(COOL_BASE_MS * 2 ** (streak - 1), COOL_MAX_MS));
         store.set('rate', Math.max(minRate, rate() / 2));
         oks = 0;
+        return true;
       },
       reportOk() {
         if (store.get('coolStreak', 0)) store.set('coolStreak', 0);
@@ -181,6 +209,7 @@
         }
       },
       rate,
+      windowCount,
       state() {
         return { queued, coolingUntil: store.get('coolUntil', 0) };
       },
@@ -201,18 +230,19 @@
   function createApi(fetchFn) {
     async function get(url, { nullOnError = false } = {}) {
       const r = await fetchFn(url, { credentials: 'same-origin' });
-      if (r.status === 429 || r.status === 403) throw new RateLimitError('pixiv rate limit (' + r.status + ')');
       let j = null;
       try { j = await r.json(); } catch { /* not JSON */ }
-      if (j && j.error && nullOnError) return null;
+      if (r.status === 429) throw new RateLimitError('pixiv rate limit (429)');
+      if (j && j.error && nullOnError) return null; // deleted, private or restricted work
+      if (r.status === 403) throw new RateLimitError('pixiv refused (403)');
       if (!r.ok || !j || j.error) throw new Error('pixiv request failed (' + r.status + '): ' + url);
       return j.body;
     }
 
     return {
-      async search({ word, mode, type, sMode, p }) {
-        const w = encodeURIComponent(word);
-        const b = await get(`/ajax/search/artworks/${w}?word=${w}&order=date_d&mode=${mode}&p=${p}&s_mode=${sMode}&type=${type}&lang=en`);
+      async search({ word, mode, type, sMode, p, extra }) {
+        const q = new URLSearchParams({ word, order: 'date_d', mode, p: String(p), s_mode: sMode, type, lang: 'en', ...(extra || {}) });
+        const b = await get(`/ajax/search/artworks/${encodeURIComponent(word)}?${q}`);
         const im = b.illustManga || { total: 0, data: [] };
         const pop = b.popular || {};
         return {
@@ -262,15 +292,16 @@
 
   async function* tierPages(api, route) {
     for (const n of TIERS) {
-      yield* searchPages(api, { word: `${route.tag} ${n}users入り`, mode: route.mode, type: route.type, sMode: 's_tag' });
+      yield* searchPages(api, { word: `${route.tag} ${n}users入り`, mode: route.mode, type: route.type, sMode: 's_tag', extra: route.extra });
     }
   }
 
   async function* tagCandidates(api, route, budget) {
-    const plain = { word: route.tag, mode: route.mode, type: route.type, sMode: route.sMode };
+    const plain = { word: route.tag, mode: route.mode, type: route.type, sMode: route.sMode, extra: route.extra };
     const first = await api.search({ ...plain, p: 1 });
     const newest = searchPages(api, plain, first);
-    if (first.total <= budget) { yield* newest; return; }
+    // Tier tags only match tag searches; for title/caption or exact-tag searches they'd add works pixiv wouldn't show.
+    if (first.total <= budget || route.sMode !== 's_tag') { yield* newest; return; }
 
     const seen = new Set();
     let count = 0;
@@ -330,13 +361,17 @@
   const UPDATE_MS = 250;
   const MAX_TRIES = 2;
 
+  const BLOCKED_AFTER = 3;
+
   function createScan({ candidates, api, cache, pacer, prefs, limit, concurrency = 2, onUpdate }) {
     const visible = [];
+    const retry = [];
     let scanned = 0;
     let claimed = 0;
     let exhausted = false;
     let stopped = false;
     let phase = 'scanning';
+    let coolDowns = 0;
     let timer = null;
     let sorted = [];
     let dirty = true;
@@ -368,34 +403,45 @@
       if (w && !isHidden(w, prefs)) { visible.push(w); dirty = true; }
       update(false);
     }
+    const halted = () => stopped || phase === 'blocked';
 
+    // A work, null (unavailable: skip it), or undefined (the scan halted: try it again later).
     async function lookUp(id) {
-      for (let tries = 0; ; ) {
+      let errors = 0;
+      let limited = 0;
+      for (;;) {
         await pacer.take();
-        if (stopped) return undefined;
+        if (halted()) return undefined;
         try {
           const w = await api.illust(id);
           pacer.reportOk();
+          coolDowns = 0;
           return w;
         } catch (e) {
-          if (e instanceof RateLimitError) { pacer.reportRateLimited(); update(true); continue; }
-          if (++tries >= MAX_TRIES) return null;
+          if (!(e instanceof RateLimitError)) { if (++errors >= MAX_TRIES) return null; continue; }
+          if (pacer.reportRateLimited() && ++coolDowns >= BLOCKED_AFTER) { phase = 'blocked'; update(true); return undefined; }
+          update(true);
+          if (++limited >= BLOCKED_AFTER) return null;
         }
       }
     }
 
     async function worker() {
-      while (!stopped && claimed < limit) {
+      while (!halted() && claimed < limit) {
         claimed++;
-        let next;
-        try { next = await candidates.next(); } catch (e) { next = { done: true }; console.warn('[pixiv popular sort]', e); }
-        const { value, done } = next;
-        if (stopped) return;
-        if (done) { exhausted = true; claimed--; return; }
+        let value;
+        if (retry.length) value = retry.shift();
+        else {
+          let next;
+          try { next = await candidates.next(); } catch (e) { next = { done: true }; console.warn('[pixiv popular sort]', e); }
+          if (next.done) { exhausted = true; claimed--; return; }
+          value = next.value;
+        }
+        if (halted()) { retry.push(value); claimed--; return; }
         const hit = cache.get(value.id);
         if (hit) { add(hit); continue; }
         const w = await lookUp(value.id);
-        if (stopped) return;
+        if (w === undefined) { retry.push(value); claimed--; return; }
         if (w) cache.set(w);
         add(w);
       }
@@ -403,15 +449,20 @@
 
     async function run() {
       phase = 'scanning';
+      coolDowns = 0;
       update(true);
-      const got = await pacer.acquireLease(() => stopped);
-      if (stopped || !got) { if (got) pacer.releaseLease(); return; }
-      update(true);
-      await Promise.all(Array.from({ length: concurrency }, worker));
-      pacer.releaseLease();
-      if (cache.flush) cache.flush();
-      if (stopped) return;
-      phase = exhausted ? 'done' : 'paused';
+      const release = await pacer.acquireLease({ isCancelled: () => stopped, onQueued: () => update(true) });
+      if (!release) return;
+      try {
+        if (stopped) return;
+        update(true);
+        await Promise.all(Array.from({ length: concurrency }, worker));
+      } finally {
+        release();
+        if (cache.flush) cache.flush();
+      }
+      if (stopped || phase === 'blocked') { update(true); return; }
+      phase = exhausted && !retry.length ? 'done' : 'paused';
       update(true);
     }
 
@@ -425,9 +476,12 @@
         clearTimeout(timer);
         timer = null;
       },
+      // Check more works; also resumes a scan that was stopped or blocked.
       extend(n) {
         limit += n;
-        if (!stopped && (phase === 'paused')) donePromise = run();
+        if (phase === 'done' && !stopped) return;
+        if (phase === 'scanning' && !stopped) return;
+        donePromise = donePromise.then(() => { stopped = false; return run(); });
       },
     };
   }
@@ -460,7 +514,7 @@
 
   // ---------- page ----------
 
-  const ARTIST_CHUNK = 1500;
+  const ARTIST_CHUNK = 600;
   const DEFAULT_BUDGET = 600;
 
   const CSS = `
@@ -495,6 +549,11 @@
     }
     for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) e.append(kid);
     return e;
+  }
+
+  // replaceChildren without the stray "null" text or stringified arrays.
+  function put(parent, ...kids) {
+    parent.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
   }
 
   function card(w) {
@@ -541,22 +600,57 @@
     return out;
   }
 
-  function render(root, view) {
-    const { st, route, page, onPage, onMore, onStop, onOriginal } = view;
+  function layout(view) {
+    const { st, route, page } = view;
     const pages = Math.max(1, Math.ceil(st.ranked.length / PAGE_SIZE));
     const shown = Math.min(page, pages);
     const slice = st.ranked.slice((shown - 1) * PAGE_SIZE, shown * PAGE_SIZE);
     const canMore = !st.exhausted && (st.status === 'paused' || st.status === 'stopped');
-    const moreLabel = route.kind === 'artist' ? 'Scan more' : 'Scan deeper';
-    root.replaceChildren(
-      el('div', { class: 'pps-bar' },
-        el('span', { class: 'pps-status' }, el('b', {}, 'Sorted by popularity. '), statusText(st, route)),
-        ['scanning', 'queued', 'cooling'].includes(st.status) ? el('button', { onclick: onStop }, 'Stop') : null,
-        el('button', { onclick: onOriginal }, "Pixiv's order")),
-      slice.length ? el('ul', { class: 'pps-grid' }, slice.map(card)) : el('div', { class: 'pps-empty' }, st.status === 'done' ? 'No works to show.' : 'Loading…'),
-      el('div', { class: 'pps-pager' },
-        pages > 1 ? pageButtons(shown, pages, onPage) : null,
-        canMore && shown === pages ? el('button', { class: 'pps-primary', onclick: onMore }, moreLabel) : null));
+    const canStop = ['scanning', 'queued', 'cooling'].includes(st.status);
+    return { pages, shown, slice, canMore, canStop, kind: route.kind };
+  }
+
+  // What each part of the panel shows. A part is rebuilt only when its signature changes,
+  // so the grid doesn't flicker or eat clicks while counts tick in the background.
+  function viewSignature(view) {
+    const l = layout(view);
+    return {
+      buttons: String(l.canStop),
+      grid: l.slice.length ? l.slice.map((w) => w.id + ':' + w.bookmarkCount).join(',') : 'empty:' + (view.st.status === 'done'),
+      pager: [l.shown, l.pages, l.canMore && l.shown === l.pages, l.kind].join('|'),
+    };
+  }
+
+  function render(root, view) {
+    const { st, route, onPage, onMore, onStop, onOriginal } = view;
+    const l = layout(view);
+    const sig = viewSignature(view);
+    const old = root._pps || {};
+    if (!old.status) {
+      old.status = el('span', { class: 'pps-status' });
+      old.bar = el('div', { class: 'pps-bar' });
+      old.grid = el('div');
+      old.pager = el('div', { class: 'pps-pager' });
+      root.replaceChildren(old.bar, old.grid, old.pager);
+      old.sig = {};
+    }
+    put(old.status, el('b', {}, 'Sorted by popularity. '), statusText(st, route));
+    if (old.sig.buttons !== sig.buttons) {
+      put(old.bar, old.status,
+        l.canStop ? el('button', { onclick: () => old.onStop() }, 'Stop') : null,
+        el('button', { onclick: () => old.onOriginal() }, "Pixiv's order"));
+    }
+    if (old.sig.grid !== sig.grid) {
+      put(old.grid, l.slice.length ? el('ul', { class: 'pps-grid' }, l.slice.map(card))
+        : el('div', { class: 'pps-empty' }, st.status === 'done' ? 'No works to show.' : 'Loading…'));
+    }
+    if (old.sig.pager !== sig.pager) {
+      put(old.pager, 
+        l.pages > 1 ? pageButtons(l.shown, l.pages, (p) => old.onPage(p)) : null,
+        l.canMore && l.shown === l.pages ? el('button', { class: 'pps-primary', onclick: () => old.onMore() }, route.kind === 'artist' ? 'Scan more' : 'Scan deeper') : null);
+    }
+    Object.assign(old, { sig, onPage, onMore, onStop, onOriginal });
+    root._pps = old;
   }
 
   // Pixiv's own results: the element whose children are the most artwork cards (a <ul> on
@@ -599,8 +693,7 @@
     const store = gmStore();
     const cache = createCountCache({ store });
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const tabId = Math.random().toString(36).slice(2);
-    const pacer = createPacer({ store, sleep, tabId });
+    const pacer = createPacer({ store, sleep, locks: navigator.locks });
     const fetchFn = (u, o) => fetch(u, o);
     const api = createApi(fetchFn);
     const style = el('style', {}, CSS);
@@ -608,8 +701,9 @@
     let startingKey = null;
 
     setInterval(() => cache.flush(), 2000);
-    addEventListener('pagehide', () => { cache.flush(); pacer.releaseLease(); });
-    setInterval(() => pacer.heartbeat(), 4000);
+    addEventListener('pagehide', () => cache.flush());
+    // Waiting and cooling don't trigger updates, so refresh their text now and then.
+    setInterval(() => { if (cur && cur.scan && ['queued', 'cooling'].includes(cur.scan.state().status)) paint(); }, 5000);
 
     function budget() { return Math.max(100, Math.min(5000, Number(store.get('budget', DEFAULT_BUDGET)) || DEFAULT_BUDGET)); }
 
@@ -723,7 +817,7 @@
 
   const exported = {
     parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError,
-    TIERS, tagCandidates, artistCandidates, pacedSearch, isHidden, rank, createScan, readPrefs,
+    TIERS, tagCandidates, artistCandidates, pacedSearch, isHidden, rank, createScan, readPrefs, viewSignature, render,
   };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;

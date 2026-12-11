@@ -42,14 +42,14 @@ test('nothing is written to the store before flush', () => {
   c.flush();
   assert.ok(store.keys().length > 0);
 });
-test('flush trims to maxEntries, dropping the oldest fetched', () => {
-  const { make, tick } = setup({ maxEntries: 3 });
+test('flush trims below maxEntries, dropping the oldest fetched', () => {
+  const { make, tick } = setup({ maxEntries: 4 });
   const c = make();
-  for (const id of [1, 2, 3, 4]) { c.set(work(id)); tick(1); }
+  for (const id of [1, 2, 3, 4, 5]) { c.set(work(id)); tick(1); }
   c.flush();
   const d = make();
-  assert.equal(d.get('1'), undefined);
-  for (const id of ['2', '3', '4']) assert.ok(d.get(id), id);
+  for (const id of ['1', '2']) assert.equal(d.get(id), undefined, id);
+  for (const id of ['3', '4', '5']) assert.ok(d.get(id), id);
 });
 test('clear empties the cache and the store', () => {
   const { make, store } = setup();
@@ -69,4 +69,29 @@ test('entries last a week by default', () => {
   assert.ok(c.get('1'));
   tick(0.2 * 86400e3);
   assert.equal(c.get('1'), undefined);
+});
+test('an expired row is deleted from storage when read', () => {
+  const { store, make, tick } = setup({ maxAgeMs: 100 });
+  const c = make();
+  c.set(work(1)); c.flush();
+  tick(101);
+  assert.equal(c.get(1), undefined);
+  assert.equal(store.get('c:1'), undefined);
+});
+test('default cap keeps storage to about 15,000 works', () => {
+  const { store, make, tick } = setup();
+  const c = make();
+  for (let i = 0; i < 15001; i++) { c.set(work(i)); tick(1); }
+  c.flush();
+  const n = store.keys().filter((k) => k.startsWith('c:')).length;
+  assert.ok(n <= 15000 && n >= 13000, String(n));
+});
+test('trimming drops to 90% so it does not run on every flush', () => {
+  const { store, make, tick } = setup({ maxEntries: 10 });
+  const c = make();
+  for (let i = 0; i < 11; i++) { c.set(work(i)); tick(1); }
+  c.flush();
+  assert.equal(store.keys().filter((k) => k.startsWith('c:')).length, 9);
+  assert.equal(store.get('c:0'), undefined);
+  assert.notEqual(store.get('c:10'), undefined);
 });

@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { pps } from './load.mjs';
 const { tagCandidates, artistCandidates, TIERS } = pps;
 
-const route = { kind: 'tag', tag: 'x', mode: 'all', type: 'all', sMode: 's_tag', page: 1 };
+const route = { kind: 'tag', tag: 'x', mode: 'all', type: 'all', sMode: 's_tag', page: 1, extra: {} };
 const th = (id) => ({ id: String(id) });
 // pages: { word: [[ids of page1], [ids of page2], ...] }
 function fakeApi({ total, popular = [], pages }) {
   const calls = [];
   return {
     calls,
-    async search({ word, p, sMode }) {
-      calls.push({ word, p, sMode });
+    async search({ word, p, sMode, extra }) {
+      calls.push({ word, p, sMode, extra });
       const pg = (pages[word] || [])[p - 1] || [];
       return { total: word === 'x' ? total : (pages[word] || []).flat().length, works: pg.map(th), popular: popular.map(th) };
     },
@@ -45,13 +45,6 @@ test('big tag: popular, then tiers to 80% of budget, then newest, then the rest'
   assert.deepEqual(rest.slice(-3), ['903', '904', '905'], 'then the remaining newest pages');
   assert.equal(new Set([...first, ...rest]).size, first.length + rest.length);
 });
-test('tier searches use partial tag matching and the page filters', async () => {
-  const api = fakeApi({ total: 500000, pages: { x: [[1]] } });
-  await take(tagCandidates(api, { ...route, sMode: 's_tag_full' }, 600), 1000);
-  const tier = api.calls.find((c) => c.word.includes('users入り'));
-  assert.equal(tier.sMode, 's_tag');
-  assert.equal(api.calls.find((c) => c.word === 'x').sMode, 's_tag_full');
-});
 test('works seen in a tier are not yielded again from newest pages', async () => {
   const pages = { x: [[7, 8]], [`x ${TIERS[0]}users入り`]: [[7]] };
   const api = fakeApi({ total: 500000, pages });
@@ -66,4 +59,18 @@ test('a tier with an empty page moves on to the next tier', async () => {
 test('artist candidates: ids newest first for the page category', async () => {
   const api = { async artistIds(uid, cat) { assert.equal(uid, '9'); assert.equal(cat, 'manga'); return ['30', '20', '10']; } };
   assert.deepEqual(await take(artistCandidates(api, { kind: 'artist', userId: '9', category: 'manga' }), 100), ['30', '20', '10']);
+});
+test('filters go to every search, tiers included', async () => {
+  const api = fakeApi({ total: 500000, pages: { x: [[1]] } });
+  await take(tagCandidates(api, { ...route, extra: { scd: '2024-01-01' } }, 600), 1000);
+  assert.ok(api.calls.length > 1);
+  assert.ok(api.calls.every((c) => c.extra && c.extra.scd === '2024-01-01'));
+});
+test('title/caption and exact-tag searches skip tier harvesting (tiers would add works outside the results)', async () => {
+  for (const sMode of ['s_tc', 's_tag_full']) {
+    const api = fakeApi({ total: 500000, popular: [9], pages: { x: [[1, 2]] } });
+    const got = await take(tagCandidates(api, { ...route, sMode }, 600), 1000);
+    assert.ok(api.calls.every((c) => c.word === 'x'), sMode);
+    assert.deepEqual(got, ['1', '2'], sMode);
+  }
 });
