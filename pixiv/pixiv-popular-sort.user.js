@@ -171,9 +171,64 @@
     };
   }
 
+  // ---------- pixiv API ----------
+
+  class RateLimitError extends Error {}
+
+  function thumbFromSearch(d) {
+    return {
+      id: String(d.id), createDate: d.createDate, xRestrict: d.xRestrict, aiType: d.aiType, userId: String(d.userId),
+      tags: d.tags || [], title: d.title, userName: d.userName, url: d.url, pageCount: d.pageCount, illustType: d.illustType,
+    };
+  }
+
+  function createApi(fetchFn) {
+    async function get(url, { nullOnError = false } = {}) {
+      const r = await fetchFn(url, { credentials: 'same-origin' });
+      if (r.status === 429 || r.status === 403) throw new RateLimitError('pixiv rate limit (' + r.status + ')');
+      let j = null;
+      try { j = await r.json(); } catch { /* not JSON */ }
+      if (j && j.error && nullOnError) return null;
+      if (!r.ok || !j || j.error) throw new Error('pixiv request failed (' + r.status + '): ' + url);
+      return j.body;
+    }
+
+    return {
+      async search({ word, mode, type, sMode, p }) {
+        const w = encodeURIComponent(word);
+        const b = await get(`/ajax/search/artworks/${w}?word=${w}&order=date_d&mode=${mode}&p=${p}&s_mode=${sMode}&type=${type}&lang=en`);
+        const im = b.illustManga || { total: 0, data: [] };
+        const pop = b.popular || {};
+        return {
+          total: im.total || 0,
+          works: (im.data || []).filter((d) => d && d.id).map(thumbFromSearch),
+          popular: [...(pop.permanent || []), ...(pop.recent || [])].filter((d) => d && d.id).map(thumbFromSearch),
+        };
+      },
+      async illust(id) {
+        const b = await get(`/ajax/illust/${id}?lang=en`, { nullOnError: true });
+        if (!b) return null;
+        return {
+          id: String(b.id || b.illustId), bookmarkCount: b.bookmarkCount, createDate: b.createDate, xRestrict: b.xRestrict,
+          aiType: b.aiType, userId: String(b.userId), tags: ((b.tags && b.tags.tags) || []).map((t) => t.tag),
+          title: b.title || b.illustTitle, userName: b.userName, url: (b.urls && (b.urls.thumb || b.urls.small)) || '',
+          pageCount: b.pageCount, illustType: b.illustType,
+        };
+      },
+      async artistIds(userId, category) {
+        const b = await get(`/ajax/user/${userId}/profile/all?lang=en`);
+        const ids = (o) => (o && !Array.isArray(o) ? Object.keys(o) : []);
+        const out = [];
+        if (category !== 'manga') out.push(...ids(b.illusts));
+        if (category !== 'illusts') out.push(...ids(b.manga));
+        return out.sort((a, c) => Number(c) - Number(a));
+      },
+    };
+  }
+
   // ---------- exports / start ----------
 
-  const exported = { parseRoute, routeKey, createCountCache, createPacer };
+  const exported = { parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;
   }
