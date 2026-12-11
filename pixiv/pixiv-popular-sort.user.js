@@ -10,6 +10,8 @@
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // ==/UserScript==
@@ -285,7 +287,7 @@
   function isHidden(w, prefs) {
     if (prefs.mode === 'safe' && w.xRestrict > 0) return true;
     if (prefs.mode === 'r18' && !(w.xRestrict > 0)) return true;
-    if (!prefs.showR18 && w.xRestrict > 0) return true;
+    if ((w.xRestrict || 0) > prefs.maxXRestrict) return true;
     if (prefs.hideAI && w.aiType === 2) return true;
     if (prefs.mutedUsers.has(String(w.userId))) return true;
     return (w.tags || []).some((t) => prefs.mutedTags.has(t));
@@ -381,7 +383,7 @@
       update(true);
     }
 
-    donePromise = run();
+    donePromise = Promise.resolve().then(run);
     return {
       get done() { return donePromise; },
       state,
@@ -398,13 +400,293 @@
     };
   }
 
+  // ---------- account preferences ----------
+
+  // pixiv's own display settings: R-18 / R-18G (user_x_restrict 0, 1 or 2), hiding AI works,
+  // and muted tags and users. Signed out, or if pixiv can't be asked, R-18 stays hidden.
+  async function readPrefs(fetchFn, route) {
+    const prefs = { mode: route.kind === 'tag' ? route.mode : 'all', hideAI: false, maxXRestrict: 0, mutedTags: new Set(), mutedUsers: new Set() };
+    const getJson = async (url) => {
+      try {
+        const r = await fetchFn(url, { credentials: 'same-origin' });
+        const j = await r.json();
+        return j && !j.error ? j.body : null;
+      } catch { return null; }
+    };
+    const [settings, mutes] = await Promise.all([getJson('/ajax/settings/self'), getJson('/ajax/mute/items?context=setting')]);
+    const us = settings && settings.user_status;
+    if (!us || !us.is_logged_in) return prefs;
+    prefs.maxXRestrict = Math.max(0, Math.min(2, Number(us.user_x_restrict) || 0));
+    prefs.hideAI = !!us.hide_ai_works;
+    for (const m of (mutes && mutes.mute_items) || []) {
+      if (!m || m.enabled === false) continue;
+      if (m.type === 'tag') prefs.mutedTags.add(String(m.value));
+      else if (m.type === 'user') prefs.mutedUsers.add(String(m.value));
+    }
+    return prefs;
+  }
+
+  // ---------- page ----------
+
+  const ARTIST_CHUNK = 1500;
+  const DEFAULT_BUDGET = 600;
+
+  const CSS = `
+#pps-root{margin:16px 0 24px;font-size:14px;color:inherit}
+#pps-root .pps-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:16px;padding:8px 12px;border-radius:8px;background:rgba(0,150,250,.08)}
+#pps-root .pps-bar b{color:#0096fa}
+#pps-root .pps-status{flex:1;min-width:200px;opacity:.85}
+#pps-root button{font:inherit;cursor:pointer;border:0;border-radius:999px;padding:6px 14px;background:rgba(0,0,0,.08);color:inherit}
+#pps-root button.pps-primary{background:#0096fa;color:#fff}
+#pps-root ul.pps-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(184px,1fr));gap:24px}
+#pps-root .pps-thumb{position:relative;display:block;aspect-ratio:1;border-radius:8px;overflow:hidden;background:rgba(0,0,0,.05)}
+#pps-root .pps-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+#pps-root .pps-badges{position:absolute;top:4px;left:4px;right:4px;display:flex;gap:4px;pointer-events:none}
+#pps-root .pps-badge{font-size:10px;font-weight:700;line-height:16px;padding:0 6px;border-radius:4px;background:rgba(0,0,0,.6);color:#fff}
+#pps-root .pps-badge.pps-r18{background:#ff4060}
+#pps-root .pps-badge.pps-pages{margin-left:auto}
+#pps-root .pps-title,#pps-root .pps-user{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:inherit;text-decoration:none}
+#pps-root .pps-title{font-weight:700;margin-top:4px}
+#pps-root .pps-user{opacity:.7;font-size:12px}
+#pps-root .pps-bm{font-size:12px;color:#ff4060;font-weight:700}
+#pps-root .pps-pager{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:24px}
+#pps-root .pps-pager button[aria-current="page"]{background:#0096fa;color:#fff}
+#pps-root .pps-empty{padding:32px;text-align:center;opacity:.7}
+`;
+
+  function el(tag, props = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) e.append(kid);
+    return e;
+  }
+
+  function card(w) {
+    const href = `/artworks/${w.id}`;
+    const badges = el('div', { class: 'pps-badges' },
+      w.xRestrict === 2 ? el('span', { class: 'pps-badge pps-r18' }, 'R-18G') : w.xRestrict > 0 ? el('span', { class: 'pps-badge pps-r18' }, 'R-18') : null,
+      w.aiType === 2 ? el('span', { class: 'pps-badge' }, 'AI') : null,
+      w.pageCount > 1 ? el('span', { class: 'pps-badge pps-pages' }, String(w.pageCount)) : null);
+    return el('li', {},
+      el('a', { class: 'pps-thumb', href }, el('img', { src: w.url, alt: w.title || '', loading: 'lazy' }), badges),
+      el('a', { class: 'pps-title', href, title: w.title }, w.title || ''),
+      el('a', { class: 'pps-user', href: `/users/${w.userId}` }, w.userName || ''),
+      el('span', { class: 'pps-bm' }, '♥ ' + Number(w.bookmarkCount || 0).toLocaleString('en-US')));
+  }
+
+  function statusText(st, route) {
+    const n = st.ranked.length.toLocaleString('en-US');
+    const scanned = st.scanned.toLocaleString('en-US');
+    switch (st.status) {
+      case 'queued': return `Waiting: another pixiv tab is sorting. ${n} ranked so far.`;
+      case 'cooling': return `pixiv asked us to slow down, resuming shortly. ${n} ranked of ${scanned} checked.`;
+      case 'scanning': return `Checking bookmarks… ${n} ranked of ${scanned} checked so far.`;
+      case 'done': return `Done. ${n} works ranked (all ${scanned} checked).`;
+      case 'paused': return route.kind === 'artist'
+        ? `Partial: newest ${scanned} works checked, ${n} ranked.`
+        : `${n} ranked of ${scanned} checked, most popular first.`;
+      case 'stopped': return `Stopped. ${n} ranked of ${scanned} checked.`;
+      default: return '';
+    }
+  }
+
+  function pageButtons(page, pages, go) {
+    const nums = new Set([1, pages, page - 2, page - 1, page, page + 1, page + 2].filter((p) => p >= 1 && p <= pages));
+    const out = [];
+    let last = 0;
+    for (const p of [...nums].sort((a, b) => a - b)) {
+      if (p - last > 1) out.push(el('span', {}, '…'));
+      out.push(el('button', { 'aria-current': p === page ? 'page' : null, onclick: () => go(p) }, String(p)));
+      last = p;
+    }
+    return out;
+  }
+
+  function render(root, view) {
+    const { st, route, page, onPage, onMore, onStop, onOriginal } = view;
+    const pages = Math.max(1, Math.ceil(st.ranked.length / PAGE_SIZE));
+    const shown = Math.min(page, pages);
+    const slice = st.ranked.slice((shown - 1) * PAGE_SIZE, shown * PAGE_SIZE);
+    const canMore = !st.exhausted && (st.status === 'paused' || st.status === 'stopped');
+    const moreLabel = route.kind === 'artist' ? 'Scan more' : 'Scan deeper';
+    root.replaceChildren(
+      el('div', { class: 'pps-bar' },
+        el('span', { class: 'pps-status' }, el('b', {}, 'Sorted by popularity. '), statusText(st, route)),
+        ['scanning', 'queued', 'cooling'].includes(st.status) ? el('button', { onclick: onStop }, 'Stop') : null,
+        el('button', { onclick: onOriginal }, "Pixiv's order")),
+      slice.length ? el('ul', { class: 'pps-grid' }, slice.map(card)) : el('div', { class: 'pps-empty' }, st.status === 'done' ? 'No works to show.' : 'Loading…'),
+      el('div', { class: 'pps-pager' },
+        pages > 1 ? pageButtons(shown, pages, onPage) : null,
+        canMore && shown === pages ? el('button', { class: 'pps-primary', onclick: onMore }, moreLabel) : null));
+  }
+
+  // Pixiv's own results: the list holding the most artwork cards, the block around it and
+  // the page-number bar under it (found by structure; pixiv's class names change).
+  function findResults() {
+    let list = null;
+    let most = 1;
+    for (const ul of document.querySelectorAll('ul')) {
+      if (ul.closest('#pps-root')) continue;
+      const n = ul.querySelectorAll('a[href*="/artworks/"]').length;
+      if (n > most) { list = ul; most = n; }
+    }
+    if (!list) return null;
+    const pager = [...document.querySelectorAll('nav')].find((n) => n.classList.contains('charcoal-pagination')
+      || [...n.querySelectorAll('a[href]')].some((a) => /[?&]p=\d/.test(a.getAttribute('href'))));
+    let block = list;
+    if (pager) {
+      while (block.parentElement && !block.parentElement.contains(pager)) block = block.parentElement;
+    }
+    return { block, pager: pager || null };
+  }
+
+  function gmStore() {
+    /* global GM_getValue, GM_setValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, GM_registerMenuCommand */
+    return {
+      get: (k, d) => GM_getValue(k, d),
+      set: (k, v) => GM_setValue(k, v),
+      del: (k) => GM_deleteValue(k),
+      keys: () => GM_listValues(),
+      onChange: (k, fn) => GM_addValueChangeListener(k, (_k, _o, v) => fn(v)),
+    };
+  }
+
+  function main() {
+    const store = gmStore();
+    const cache = createCountCache({ store });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const tabId = Math.random().toString(36).slice(2);
+    const pacer = createPacer({ store, sleep, tabId });
+    const fetchFn = (u, o) => fetch(u, o);
+    const api = createApi(fetchFn);
+    const style = el('style', {}, CSS);
+    let cur = null; // { key, route, scan, root, section, original }
+    let startingKey = null;
+
+    setInterval(() => cache.flush(), 2000);
+    addEventListener('pagehide', () => { cache.flush(); pacer.releaseLease(); });
+    setInterval(() => pacer.heartbeat(), 4000);
+
+    function budget() { return Math.max(100, Math.min(5000, Number(store.get('budget', DEFAULT_BUDGET)) || DEFAULT_BUDGET)); }
+
+    function setOriginal(on) {
+      if (!cur) return;
+      cur.original = on;
+      showPixiv(on);
+      cur.root.style.display = on ? 'none' : '';
+      if (on) cur.root.before(cur.toggleBack);
+      else cur.toggleBack.remove();
+    }
+
+    function showPixiv(on) {
+      if (!cur || !cur.results) return;
+      for (const e of [cur.results.block, cur.results.pager]) if (e) e.style.display = on ? '' : 'none';
+    }
+
+    function paint() {
+      if (!cur || cur.original || !cur.scan) return;
+      const route = parseRoute(location.href);
+      render(cur.root, {
+        st: cur.scan.state(), route: cur.route, page: route ? route.page : 1,
+        onPage(p) {
+          const u = new URL(location.href);
+          if (p === 1) u.searchParams.delete('p'); else u.searchParams.set('p', p);
+          history.pushState(history.state, '', u);
+          paint();
+          cur.root.scrollIntoView({ block: 'start' });
+        },
+        onMore() { cur.scan.extend(cur.route.kind === 'artist' ? ARTIST_CHUNK : budget()); paint(); },
+        onStop() { cur.scan.stop(); paint(); },
+        onOriginal() { setOriginal(true); },
+      });
+    }
+
+    function teardown() {
+      if (!cur) return;
+      cur.scan.stop();
+      showPixiv(true);
+      cur.root.remove();
+      cur.toggleBack.remove();
+      cur = null;
+    }
+
+    async function start(route) {
+      const key = routeKey(route);
+      const root = el('div', { id: 'pps-root' });
+      const toggleBack = el('div', { id: 'pps-root-back', style: 'margin:12px 0' },
+        el('button', { style: 'font:inherit;cursor:pointer;border:0;border-radius:999px;padding:6px 14px;background:#0096fa;color:#fff', onclick: () => { setOriginal(false); paint(); } }, 'Sort by popularity'));
+      startingKey = key;
+      const prefs = await readPrefs(fetchFn, route);
+      if (startingKey !== key) return;
+      startingKey = null;
+      const candidates = route.kind === 'tag' ? tagCandidates(api, route, budget()) : artistCandidates(api, route);
+      const limit = route.kind === 'tag' ? budget() : ARTIST_CHUNK;
+      cur = { key, route, root, toggleBack, results: null, original: false, scan: null };
+      const mine = cur;
+      cur.scan = createScan({ candidates, api, cache, pacer, prefs, limit, onUpdate: () => { if (cur === mine) paint(); } });
+      attach();
+      paint();
+    }
+
+    // Keep our grid in place of pixiv's results, even when pixiv re-renders them.
+    function attach() {
+      if (!cur) return;
+      if (!style.isConnected) document.head.append(style);
+      const found = findResults();
+      if (found && (!cur.results || found.block !== cur.results.block || found.pager !== cur.results.pager)) {
+        showPixiv(true);
+        cur.results = found;
+        found.block.before(cur.root);
+        if (cur.original) found.block.before(cur.toggleBack);
+      }
+      if (cur.results && !cur.root.isConnected) cur.results.block.before(cur.root);
+      if (cur.results) showPixiv(cur.original);
+    }
+
+    function check() {
+      const route = parseRoute(location.href);
+      const auto = store.get('auto', true);
+      if (!route || !auto) { startingKey = null; teardown(); return; }
+      const key = routeKey(route);
+      if (startingKey === key) return;
+      if (cur && cur.key === key) { attach(); if (cur.lastHref !== location.href) { cur.lastHref = location.href; paint(); } return; }
+      teardown();
+      startingKey = null;
+      start(route).catch((e) => console.warn('[pixiv popular sort]', e));
+    }
+
+    for (const m of ['pushState', 'replaceState']) {
+      const orig = history[m];
+      history[m] = function (...args) { const r = orig.apply(this, args); setTimeout(check, 0); return r; };
+    }
+    addEventListener('popstate', () => setTimeout(check, 0));
+    setInterval(check, 500);
+    check();
+
+    GM_registerMenuCommand(`Auto-sort: ${store.get('auto', true) ? 'on' : 'off'} (click to switch)`, () => {
+      store.set('auto', !store.get('auto', true));
+      location.reload();
+    });
+    GM_registerMenuCommand('Scan budget…', () => {
+      const v = prompt('How many works to check on big tags (100–5000)?', String(budget()));
+      if (v !== null && Number(v)) { store.set('budget', Math.max(100, Math.min(5000, Math.round(Number(v))))); location.reload(); }
+    });
+    GM_registerMenuCommand('Clear bookmark cache', () => { cache.clear(); location.reload(); });
+  }
+
   // ---------- exports / start ----------
 
   const exported = {
     parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError,
-    TIERS, tagCandidates, artistCandidates, isHidden, rank, createScan,
+    TIERS, tagCandidates, artistCandidates, isHidden, rank, createScan, readPrefs,
   };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;
+  } else {
+    main();
   }
 })();

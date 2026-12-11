@@ -4,7 +4,7 @@ import { pps } from './load.mjs';
 import { fakeStore, work } from './fakes.mjs';
 const { createScan, isHidden, rank, createCountCache, RateLimitError } = pps;
 
-const prefs = (o = {}) => ({ mode: 'all', hideAI: false, showR18: true, mutedTags: new Set(), mutedUsers: new Set(), ...o });
+const prefs = (o = {}) => ({ mode: 'all', hideAI: false, maxXRestrict: 2, mutedTags: new Set(), mutedUsers: new Set(), ...o });
 
 test('isHidden rules', () => {
   const p = prefs();
@@ -12,7 +12,9 @@ test('isHidden rules', () => {
   assert.equal(isHidden(work(1, { xRestrict: 1 }), prefs({ mode: 'safe' })), true);
   assert.equal(isHidden(work(1), prefs({ mode: 'r18' })), true);
   assert.equal(isHidden(work(1, { xRestrict: 2 }), prefs({ mode: 'r18' })), false);
-  assert.equal(isHidden(work(1, { xRestrict: 1 }), prefs({ showR18: false })), true);
+  assert.equal(isHidden(work(1, { xRestrict: 1 }), prefs({ maxXRestrict: 0 })), true);
+  assert.equal(isHidden(work(1, { xRestrict: 1 }), prefs({ maxXRestrict: 1 })), false);
+  assert.equal(isHidden(work(1, { xRestrict: 2 }), prefs({ maxXRestrict: 1 })), true);
   assert.equal(isHidden(work(1, { aiType: 2 }), prefs({ hideAI: true })), true);
   assert.equal(isHidden(work(1, { aiType: 1 }), prefs({ hideAI: true })), false);
   assert.equal(isHidden(work(1, { userId: '9' }), prefs({ mutedUsers: new Set(['9']) })), true);
@@ -118,4 +120,11 @@ test('scan: stop() while queued behind another tab makes no requests', async () 
   s.stop();
   await s.done;
   assert.equal(api.calls.length, 0);
+});
+test('scan: onUpdate is never called before createScan returns', async () => {
+  let s = null;
+  let early = false;
+  s = createScan({ candidates: gen([1]), api: fakeApi({}), cache: newCache(), pacer: fakePacer(), prefs: prefs(), limit: 10, onUpdate() { if (!s) early = true; } });
+  await s.done;
+  assert.equal(early, false);
 });
