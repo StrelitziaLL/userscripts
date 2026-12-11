@@ -128,3 +128,26 @@ test('scan: onUpdate is never called before createScan returns', async () => {
   await s.done;
   assert.equal(early, false);
 });
+test('pacedSearch waits its turn and retries after a rate limit', async () => {
+  const { pacedSearch } = pps;
+  const pacer = fakePacer();
+  let calls = 0;
+  const api = { async search(q) { calls++; if (calls === 1) throw new RateLimitError('429'); return { total: 1, works: [], popular: [], q }; } };
+  const r = await pacedSearch(api, pacer)({ word: 'x' });
+  assert.equal(r.q.word, 'x');
+  assert.equal(pacer.taken, 2);
+  assert.equal(pacer.limited, 1);
+});
+test('scan: a candidate source that fails ends the scan instead of hanging', async () => {
+  async function* broken() { yield { id: '1' }; throw new Error('search failed'); }
+  const s = createScan({ candidates: broken(), api: fakeApi({}), cache: newCache(), pacer: fakePacer(), prefs: prefs(), limit: 10, onUpdate() {} });
+  await s.done;
+  assert.deepEqual(s.state().ranked.map((w) => w.id), ['1']);
+  assert.equal(s.state().exhausted, true);
+});
+test('scan: state reports when a cool-down ends', async () => {
+  const pacer = { ...fakePacer(), state: () => ({ queued: false, coolingUntil: Date.now() + 120000 }) };
+  const s = createScan({ candidates: gen([]), api: fakeApi({}), cache: newCache(), pacer, prefs: prefs(), limit: 10, onUpdate() {} });
+  assert.ok(s.state().coolingUntil > Date.now());
+  s.stop();
+});

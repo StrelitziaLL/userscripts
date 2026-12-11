@@ -61,3 +61,12 @@ test('clear empties the cache and the store', () => {
   assert.equal(make().get('1'), undefined);
   assert.equal(store.get('auto'), true, 'other settings untouched');
 });
+test('entries last a week by default', () => {
+  const { make, tick } = setup();
+  const c = make();
+  c.set(work(1));
+  tick(6.9 * 86400e3);
+  assert.ok(c.get('1'));
+  tick(0.2 * 86400e3);
+  assert.equal(c.get('1'), undefined);
+});

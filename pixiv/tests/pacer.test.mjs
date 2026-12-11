@@ -44,28 +44,26 @@ test('take() paces to ratePerSec', async () => {
   await Promise.all(Array.from({ length: 20 }, () => p.take()));
   assert.ok(c.now() - start >= 3800, `took ${c.now() - start}ms`);
 });
-test('rate limits double the shared cool-down up to 10 minutes', () => {
+test('rate limits double the shared cool-down from 5 up to 30 minutes', () => {
   const store = fakeStore(); const c = clock();
   const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A' });
-  p.reportRateLimited();
-  assert.equal(store.get('coolUntil'), 60000);
-  p.reportRateLimited();
-  assert.equal(store.get('coolUntil'), 120000);
-  for (let i = 0; i < 6; i++) p.reportRateLimited();
-  assert.equal(store.get('coolUntil'), 600000);
+  const hit = () => { c.advance(Math.max(0, store.get('coolUntil', 0) - c.now())); p.reportRateLimited(); return store.get('coolUntil') - c.now(); };
+  assert.equal(hit(), 300000);
+  assert.equal(hit(), 600000);
+  for (let i = 0; i < 6; i++) hit();
+  assert.equal(hit(), 1800000);
   p.reportOk();
-  p.reportRateLimited();
-  assert.equal(store.get('coolUntil'), 60000);
+  assert.equal(hit(), 300000);
 });
 test('take() waits out a cool-down set by another tab', async () => {
   const store = fakeStore(); const c = clock();
   const other = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'B' });
   other.reportRateLimited();
   const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A' });
-  assert.equal(p.state().coolingUntil, 60000);
+  assert.equal(p.state().coolingUntil, 300000);
   await p.acquireLease();
   await p.take();
-  assert.ok(c.now() >= 60000);
+  assert.ok(c.now() >= 300000);
 });
 test('acquireLease gives up when the caller cancels', async () => {
   const store = fakeStore(); const c = clock();
@@ -77,4 +75,50 @@ test('acquireLease gives up when the caller cancels', async () => {
   cancel = true;
   assert.equal(await done, false);
   assert.equal(store.get('scanLease').tabId, 'B');
+});
+test('rate halves on a rate limit and creeps back up after successes', () => {
+  const store = fakeStore(); const c = clock();
+  const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A', ratePerSec: 3, minRate: 0.5, maxRate: 5 });
+  const hit = () => { c.advance(Math.max(0, store.get('coolUntil', 0) - c.now())); p.reportRateLimited(); };
+  assert.equal(p.rate(), 3);
+  hit();
+  assert.equal(p.rate(), 1.5);
+  hit(); hit(); hit();
+  assert.equal(p.rate(), 0.5);
+  for (let i = 0; i < 25; i++) p.reportOk();
+  assert.equal(p.rate(), 0.75);
+  const other = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'B', ratePerSec: 3 });
+  assert.equal(other.rate(), 0.75, 'the learned rate is shared across tabs');
+});
+test('take() spaces requests by the learned rate', async () => {
+  const store = fakeStore(); const c = clock();
+  const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A', ratePerSec: 4 });
+  p.reportRateLimited();
+  store.set('coolUntil', 0);
+  await p.acquireLease();
+  const start = c.now();
+  await Promise.all(Array.from({ length: 5 }, () => p.take()));
+  assert.ok(c.now() - start >= 2000, `took ${c.now() - start}ms at 2/s`);
+});
+test('rate limits reported during a cool-down count once', () => {
+  const store = fakeStore(); const c = clock();
+  const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A', ratePerSec: 4 });
+  p.reportRateLimited();
+  p.reportRateLimited();
+  p.reportRateLimited();
+  assert.equal(store.get('coolUntil'), 300000);
+  assert.equal(p.rate(), 2);
+  c.advance(300001);
+  p.reportRateLimited();
+  assert.equal(store.get('coolUntil'), 300001 + 600000, 'a new limit after the cool-down doubles it');
+});
+test('defaults: 1 lookup per second, between 0.25 and 2', () => {
+  const store = fakeStore(); const c = clock();
+  const p = createPacer({ store, now: c.now, sleep: c.sleep, tabId: 'A' });
+  assert.equal(p.rate(), 1);
+  const hit = () => { c.advance(Math.max(0, store.get('coolUntil', 0) - c.now())); p.reportRateLimited(); };
+  for (let i = 0; i < 5; i++) hit();
+  assert.equal(p.rate(), 0.25);
+  for (let i = 0; i < 25 * 20; i++) p.reportOk();
+  assert.equal(p.rate(), 2);
 });

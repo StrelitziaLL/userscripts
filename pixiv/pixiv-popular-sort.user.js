@@ -60,7 +60,7 @@
   const CACHE_PREFIX = 'c:';
   const WORK_FIELDS = ['bookmarkCount', 'createDate', 'xRestrict', 'aiType', 'userId', 'tags', 'title', 'userName', 'url', 'pageCount', 'illustType'];
 
-  function createCountCache({ store, now = Date.now, maxAgeMs = 3 * 86400e3, maxEntries = 50000 }) {
+  function createCountCache({ store, now = Date.now, maxAgeMs = 7 * 86400e3, maxEntries = 50000 }) {
     const pending = new Map();
     let count = store.keys().filter((k) => k.startsWith(CACHE_PREFIX)).length;
 
@@ -102,15 +102,20 @@
   }
 
   // ---------- cross-tab pacing ----------
-  // Only one pixiv tab scans at a time (a lease kept fresh by a heartbeat), lookups are
-  // spaced to ratePerSec, and a rate-limit answer from pixiv pauses every tab.
+  // Only one pixiv tab scans at a time (a lease kept fresh by a heartbeat). Lookups are
+  // spaced to a learned rate shared by all tabs: halved whenever pixiv says "too many
+  // requests" (which also pauses every tab for a while), raised slowly after successes.
 
-  const COOL_BASE_MS = 60000;
-  const COOL_MAX_MS = 600000;
+  const COOL_BASE_MS = 5 * 60000;
+  const COOL_MAX_MS = 30 * 60000;
   const LEASE_POLL_MS = 1000;
+  const RATE_STEP_OKS = 25;
+  const RATE_STEP = 0.25;
 
-  function createPacer({ store, now = Date.now, sleep, tabId, ratePerSec = 5, leaseMs = 10000 }) {
+  function createPacer({ store, now = Date.now, sleep, tabId, ratePerSec = 1, minRate = 0.25, maxRate = 2, leaseMs = 10000 }) {
     let queued = false;
+    let oks = 0;
+    const rate = () => store.get('rate', ratePerSec);
     let holding = false;
     let lastBeat = 0;
     let nextSlot = 0;
@@ -153,7 +158,7 @@
             if (now() < nextSlot) { await sleep(nextSlot - now()); continue; }
             break;
           }
-          nextSlot = now() + 1000 / ratePerSec;
+          nextSlot = now() + 1000 / rate();
           this.heartbeat();
         };
         const p = chain.then(run);
@@ -161,13 +166,21 @@
         return p;
       },
       reportRateLimited() {
+        if (now() < store.get('coolUntil', 0)) return; // already cooling: same burst
         const streak = store.get('coolStreak', 0) + 1;
         store.set('coolStreak', streak);
         store.set('coolUntil', now() + Math.min(COOL_BASE_MS * 2 ** (streak - 1), COOL_MAX_MS));
+        store.set('rate', Math.max(minRate, rate() / 2));
+        oks = 0;
       },
       reportOk() {
         if (store.get('coolStreak', 0)) store.set('coolStreak', 0);
+        if (++oks >= RATE_STEP_OKS) {
+          oks = 0;
+          if (rate() < maxRate) store.set('rate', Math.min(maxRate, rate() + RATE_STEP));
+        }
       },
+      rate,
       state() {
         return { queued, coolingUntil: store.get('coolUntil', 0) };
       },
@@ -278,6 +291,23 @@
     yield* drain(newest, Infinity);
   }
 
+  // Search pages count against pixiv's limit too, so they wait their turn like lookups.
+  function pacedSearch(api, pacer) {
+    return async (query) => {
+      for (;;) {
+        await pacer.take();
+        try {
+          const r = await api.search(query);
+          pacer.reportOk();
+          return r;
+        } catch (e) {
+          if (!(e instanceof RateLimitError)) throw e;
+          pacer.reportRateLimited();
+        }
+      }
+    };
+  }
+
   async function* artistCandidates(api, route) {
     for (const id of await api.artistIds(route.userId, route.category)) yield { id };
   }
@@ -300,7 +330,7 @@
   const UPDATE_MS = 250;
   const MAX_TRIES = 2;
 
-  function createScan({ candidates, api, cache, pacer, prefs, limit, concurrency = 4, onUpdate }) {
+  function createScan({ candidates, api, cache, pacer, prefs, limit, concurrency = 2, onUpdate }) {
     const visible = [];
     let scanned = 0;
     let claimed = 0;
@@ -326,7 +356,7 @@
       return phase;
     }
     function state() {
-      return { ranked: ranked(), scanned, limit, exhausted, status: status() };
+      return { ranked: ranked(), scanned, limit, exhausted, status: status(), coolingUntil: pacer.state().coolingUntil };
     }
     function update(now) {
       if (stopped) return;
@@ -357,7 +387,9 @@
     async function worker() {
       while (!stopped && claimed < limit) {
         claimed++;
-        const { value, done } = await candidates.next();
+        let next;
+        try { next = await candidates.next(); } catch (e) { next = { done: true }; console.warn('[pixiv popular sort]', e); }
+        const { value, done } = next;
         if (stopped) return;
         if (done) { exhausted = true; claimed--; return; }
         const hit = cache.get(value.id);
@@ -483,7 +515,10 @@
     const scanned = st.scanned.toLocaleString('en-US');
     switch (st.status) {
       case 'queued': return `Waiting: another pixiv tab is sorting. ${n} ranked so far.`;
-      case 'cooling': return `pixiv asked us to slow down, resuming shortly. ${n} ranked of ${scanned} checked.`;
+      case 'cooling': {
+        const min = Math.max(1, Math.ceil((st.coolingUntil - Date.now()) / 60000));
+        return `pixiv asked us to slow down. Resuming in about ${min} min. ${n} ranked of ${scanned} checked.`;
+      }
       case 'scanning': return `Checking bookmarks… ${n} ranked of ${scanned} checked so far.`;
       case 'done': return `Done. ${n} works ranked (all ${scanned} checked).`;
       case 'paused': return route.kind === 'artist'
@@ -524,24 +559,29 @@
         canMore && shown === pages ? el('button', { class: 'pps-primary', onclick: onMore }, moreLabel) : null));
   }
 
-  // Pixiv's own results: the list holding the most artwork cards, the block around it and
-  // the page-number bar under it (found by structure; pixiv's class names change).
+  // Pixiv's own results: the element whose children are the most artwork cards (a <ul> on
+  // some pages, a grid <div> on others) and the page-number bar under it. Found by
+  // structure, because pixiv's class names change.
   function findResults() {
+    const cards = new Map();
+    for (const a of document.querySelectorAll('a[href*="/artworks/"]')) {
+      if (a.closest('#pps-root')) continue;
+      let child = a;
+      for (let up = 0; up < 6 && child.parentElement; up++) {
+        const parent = child.parentElement;
+        if (!cards.has(parent)) cards.set(parent, new Set());
+        cards.get(parent).add(child);
+        child = parent;
+      }
+    }
     let list = null;
     let most = 1;
-    for (const ul of document.querySelectorAll('ul')) {
-      if (ul.closest('#pps-root')) continue;
-      const n = ul.querySelectorAll('a[href*="/artworks/"]').length;
-      if (n > most) { list = ul; most = n; }
-    }
+    for (const [parent, kids] of cards) if (kids.size > most) { list = parent; most = kids.size; }
     if (!list) return null;
-    const pager = [...document.querySelectorAll('nav')].find((n) => n.classList.contains('charcoal-pagination')
-      || [...n.querySelectorAll('a[href]')].some((a) => /[?&]p=\d/.test(a.getAttribute('href'))));
-    let block = list;
-    if (pager) {
-      while (block.parentElement && !block.parentElement.contains(pager)) block = block.parentElement;
-    }
-    return { block, pager: pager || null };
+    const pager = [...document.querySelectorAll('nav')].find((n) => !n.closest('#pps-root') && (n.classList.contains('charcoal-pagination')
+      || [...n.querySelectorAll('a[href]')].some((a) => /[?&]p=\d/.test(a.getAttribute('href')))));
+    // Only the cards and the page bar are hidden; pixiv's filters and counts above stay usable.
+    return { block: list, pager: pager || null };
   }
 
   function gmStore() {
@@ -623,7 +663,8 @@
       const prefs = await readPrefs(fetchFn, route);
       if (startingKey !== key) return;
       startingKey = null;
-      const candidates = route.kind === 'tag' ? tagCandidates(api, route, budget()) : artistCandidates(api, route);
+      const searchApi = { ...api, search: pacedSearch(api, pacer) };
+      const candidates = route.kind === 'tag' ? tagCandidates(searchApi, route, budget()) : artistCandidates(api, route);
       const limit = route.kind === 'tag' ? budget() : ARTIST_CHUNK;
       cur = { key, route, root, toggleBack, results: null, original: false, scan: null };
       const mine = cur;
@@ -682,7 +723,7 @@
 
   const exported = {
     parseRoute, routeKey, createCountCache, createPacer, createApi, RateLimitError,
-    TIERS, tagCandidates, artistCandidates, isHidden, rank, createScan, readPrefs,
+    TIERS, tagCandidates, artistCandidates, pacedSearch, isHidden, rank, createScan, readPrefs,
   };
   if (typeof module === 'object' && module.exports) {
     module.exports = exported;
