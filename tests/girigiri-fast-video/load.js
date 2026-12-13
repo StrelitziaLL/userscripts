@@ -5,6 +5,11 @@ const { JSDOM } = require('jsdom');
 
 const SCRIPT = path.join(__dirname, '../../girigiri/girigiri-fast-video.user.js');
 const KEY = 'ggFastVideo.settings';
+const open = [];
+
+// Close every page after each test file so timers don't keep Node running.
+const { after } = require('node:test');
+after(() => { for (const w of open.splice(0)) w.close(); });
 
 // Runs the real userscript in a fresh jsdom page.
 // fetches: every fetch the script made, each with resolve/reject controls.
@@ -13,6 +18,7 @@ function load({ url = 'https://ani.girigirilove.com/play/1?sourceIndex=0&episode
     url, runScripts: 'outside-only', pretendToBeVisual: true
   });
   const window = dom.window;
+  open.push(window);
   if (stored !== undefined) window.localStorage.setItem(KEY, stored);
   const menu = [];
   const fetches = [];
