@@ -62,7 +62,7 @@
 
 - [ ] **Step 2: Run** `cd tests/girigiri-fast-video && npm install && npm test` — Expected: FAIL (`api.DEFAULTS` undefined).
 
-- [ ] **Step 3: Implement the settings section at the top of the script.** Nearest stop = smallest absolute difference (ties to the lower stop). `firstSeconds` value after normalizing = largest stop ≤ `aheadSeconds` when it exceeds it (30 when ahead is 30 → 30 is not a stop of firstSeconds; allow the clamp result to equal `aheadSeconds` exactly — firstSeconds is "min(stopValue, aheadSeconds)"). `DEBUG` constant replaced by `settings.debug` inside `log`. Storage errors (private mode) are swallowed; settings still work in memory.
+- [ ] **Step 3: Implement the settings section at the top of the script.** Nearest stop = smallest absolute difference (ties to the lower stop). `firstSeconds` = `min(nearest firstSeconds stop, aheadSeconds)`, so with buffer ahead 30 s it is 30 (the slider then shows the 30 s stop). `DEBUG` constant replaced by `settings.debug` inside `log`. Storage errors (private mode) are swallowed; settings still work in memory.
 
 - [ ] **Step 4: Run** `npm test` — Expected: all settings tests PASS.
 
