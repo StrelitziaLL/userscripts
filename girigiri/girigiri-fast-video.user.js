@@ -168,20 +168,42 @@
   // ---------------------------------------------------------------
   let active = 0;
   const waiting = [];
-  const acquire = (urgent) => new Promise((go) => {
-    if (active < MAX_CONNECTIONS) { active++; go(); }
-    else if (urgent) waiting.unshift(go);
-    else waiting.push(go);
+  // Wait for a free connection. A download cancelled while waiting leaves the line.
+  const acquire = (urgent, signal) => new Promise((go, fail) => {
+    if (active < settings.connections) { active++; go(); return; }
+    const w = {};
+    const onAbort = () => {
+      const k = waiting.indexOf(w);
+      if (k >= 0) waiting.splice(k, 1);
+      fail(new DOMException('Aborted', 'AbortError'));
+    };
+    w.start = () => { signal.removeEventListener('abort', onAbort); active++; go(); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (urgent) waiting.unshift(w); else waiting.push(w);
   });
-  const release = () => {
-    const next = waiting.shift();
-    if (next) next(); else active--;
-  };
+  // Start waiting downloads while there are free connections (the limit can change any time).
+  const pump = () => { while (waiting.length && active < settings.connections) waiting.shift().start(); };
+  const release = () => { active = Math.max(0, active - 1); pump(); };
+
+  // Download speed: bytes received in the last 2 seconds.
+  const SPEED_WINDOW = 2000;
+  const received = [];   // [time, bytes]
+  function countBytes(n) {
+    const now = Date.now();
+    received.push([now, n]);
+    while (received.length && received[0][0] < now - SPEED_WINDOW) received.shift();
+  }
+  function bytesPerSecond() {
+    const since = Date.now() - SPEED_WINDOW;
+    let sum = 0;
+    for (const [t, n] of received) if (t >= since) sum += n;
+    return sum / (SPEED_WINDOW / 1000);
+  }
 
   // Download bytes start..end (inclusive) of url. Resolves as soon as the
   // server answers, with { res, body } where body resolves to the bytes.
   async function request(url, start, end, signal, urgent) {
-    await acquire(urgent);
+    await acquire(urgent, signal);
     try {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
       const res = await nativeFetch(url, {
@@ -190,7 +212,7 @@
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const body = res.arrayBuffer().finally(release);
-      body.catch(() => {});
+      body.then((b) => countBytes(b.byteLength), () => {});
       return { res, body };
     } catch (e) {
       release();
@@ -206,6 +228,7 @@
   // Download one whole segment, in parallel 1 MB parts if it is big.
   async function download(entry, url, urgent) {
     const signal = entry.ctrl.signal;
+    const CHUNK = settings.partBytes;
     const first = await request(url, 0, CHUNK - 1, signal, urgent);
     entry.answered();
     if (first.res.status === 200) return first.body;   // server sent the whole file
@@ -250,7 +273,7 @@
     entry.promise = download(entry, url, urgent).then((buf) => {
       stats.bytes += buf.byteLength;
       entry.done = true;
-      if (lastUrl) setTimeout(() => prefetchAfter(lastUrl), 0);   // maybe start the next batch
+      if (lastUrl && settings.enabled) setTimeout(() => prefetchAfter(lastUrl), 0);   // maybe start the next batch
       log('downloaded', url.split('/').slice(-2).join('/'), (buf.byteLength / 1024 | 0) + ' KB');
       return buf;
     });
@@ -277,17 +300,17 @@
   let lastUrl = null;
   function prefetchAfter(url) {
     const info = segInfo.get(url);
-    if (!info) return;
+    if (!info || !settings.enabled) return;
     lastUrl = url;
     const { list, i } = info;
     list.used = Date.now();
     const keep = new Set([url]);
     let secs = 0;
     let firstPartDone = true;
-    for (let j = i + 1; j < list.segs.length && j <= i + AHEAD_SEGMENTS && secs < AHEAD_SECONDS; j++) {
+    for (let j = i + 1; j < list.segs.length && j <= i + AHEAD_SEGMENTS && secs < settings.aheadSeconds; j++) {
       const s = list.segs[j];
       if (!s.ok) break;
-      const far = secs >= FIRST_SECONDS;
+      const far = secs >= settings.firstSeconds;
       secs += s.dur;
       keep.add(s.url);
       const entry = cache.get(s.url);
@@ -337,13 +360,14 @@
 
   XHR.send = function () {
     const url = this.__ggUrl;
-    if (!url || this.__ggRange || this.responseType !== 'arraybuffer' || !segInfo.has(url)) {
+    if (!url || !settings.enabled || this.__ggRange || this.responseType !== 'arraybuffer' || !segInfo.has(url)) {
       return realSend.apply(this, arguments);
     }
 
     const xhr = this;
     const args = arguments;
     const entry = getSegment(url, true);
+    entry.served = true;   // the player is waiting on it: never cancel it from the settings
     prefetchAfter(url);
 
     // From here the player reads these values from us instead of the browser.
@@ -402,6 +426,50 @@
       try { realSend.apply(xhr, args); } catch (e) { log('fallback failed', e); }
     });
   };
+
+  // ---------------------------------------------------------------
+  // 5. Follow setting changes, and report what is happening
+  // ---------------------------------------------------------------
+  let wasEnabled = settings.enabled;
+  onChange((s) => {
+    if (wasEnabled && !s.enabled) {
+      // Off: stop every download the player isn't already waiting on.
+      for (const [u, entry] of cache) if (!entry.served) drop(u);
+      lastUrl = null;
+    }
+    wasEnabled = s.enabled;
+    pump();
+  });
+
+  // Seconds of video ready ahead of the playhead: the player's own buffer,
+  // plus finished downloads that follow the last piece the player asked for.
+  function readyAhead() {
+    let secs = 0;
+    try {
+      const v = W.document.querySelector('video');
+      if (v && v.buffered) {
+        const t = v.currentTime;
+        for (let k = 0; k < v.buffered.length; k++) {
+          if (v.buffered.start(k) <= t + 0.5 && v.buffered.end(k) > t) secs = v.buffered.end(k) - t;
+        }
+      }
+    } catch (e) { /* no buffer info */ }
+    const info = lastUrl && segInfo.get(lastUrl);
+    if (info) {
+      for (let j = info.i + 1; j < info.list.segs.length; j++) {
+        const e = cache.get(info.list.segs[j].url);
+        if (!e || !e.done) break;
+        secs += info.list.segs[j].dur;
+      }
+    }
+    return secs;
+  }
+
+  Object.assign(api, {
+    status: () => ({ active, queued: waiting.length, bytesPerSecond: bytesPerSecond(), readyAhead: readyAhead() }),
+    _addPlaylist: addPlaylist,
+    _prefetchAfter: prefetchAfter
+  });
 
   log('loaded');
 })();
