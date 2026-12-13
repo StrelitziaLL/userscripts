@@ -181,3 +181,15 @@ test('drag saves position', async () => {
   const stored = JSON.parse(window.localStorage.getItem(KEY));
   assert.equal(stored.buttonX, api.settings.buttonX);
 });
+
+test('panel fits in the window beside the button', async () => {
+  const { window } = load();
+  await tick();
+  window.innerWidth = 1024; window.innerHeight = 600;
+  window.dispatchEvent(new window.Event('resize'));
+  fab(window).click();
+  const s = panel(window).style;
+  assert.ok(s.bottom, 'opens above a bottom button');
+  assert.ok(parseFloat(s.bottom) + parseFloat(s.maxHeight) <= 600 - 16, `bottom ${s.bottom} max ${s.maxHeight}`);
+  window.document.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));   // close
+});

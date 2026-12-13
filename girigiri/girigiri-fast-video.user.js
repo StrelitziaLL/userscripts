@@ -1,16 +1,26 @@
 // ==UserScript==
 // @name         GiriGiri (Faster Video Loading)
 // @namespace    linze.userscripts
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
-// @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory.
+// @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory. A round button on episode pages opens a panel to change all of this live.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
+// @inject-into  page
 // ==/UserScript==
 
-/* 1.1 changes:
+/* 1.3 changes:
+   - A round pink button on episode pages opens a settings panel: turn the
+     speed-up on or off, change downloads at once, buffer ahead, fast start and
+     part size, see live speed and how much is ready ahead, and hide the button
+     (the panel then opens from the Violentmonkey menu). Light and dark follow
+     the site's own Appearance setting. Settings apply straight away and are
+     shared by every tab.
+
+   1.1 changes:
    - Up to 32 downloads at once (was 6).
    - Fetches 3 minutes of video ahead of the player (was 8 pieces, at most
      1 minute). That uses roughly 50-100 MB of memory while watching.
@@ -555,9 +565,9 @@
     .gg-ready { font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .gg-off-note { margin: 0; color: var(--muted); font-size: 13px; }
 
-    .gg-group { padding: 6px 0; border-top: 1px solid var(--border); margin-top: 10px; }
+    .gg-group { padding: 4px 0; border-top: 1px solid var(--border); margin-top: 8px; }
     .gg-group:first-of-type { border-top: 0; }
-    .gg-row { padding: 8px 0; }
+    .gg-row { padding: 6px 0; }
     .gg-row-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .gg-row-head label { font-weight: 600; cursor: pointer; }
     .gg-row-head output { font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; }
@@ -665,8 +675,10 @@
     p.left = p.right = p.top = p.bottom = '';
     if (left + FAB / 2 > W.innerWidth / 2) p.right = `${Math.max(EDGE, W.innerWidth - left - FAB)}px`;
     else p.left = `${Math.max(EDGE, left)}px`;
+    // Never taller than the room left on that side; the panel scrolls instead.
     if (top + FAB / 2 > W.innerHeight / 2) p.bottom = `${Math.max(EDGE, W.innerHeight - top + 8)}px`;
     else p.top = `${Math.max(EDGE, top + FAB + 8)}px`;
+    p.maxHeight = `${Math.max(160, W.innerHeight - parseFloat(p.bottom || p.top) - EDGE)}px`;
   }
 
   function render() {
