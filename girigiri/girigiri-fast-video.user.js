@@ -29,20 +29,95 @@
 (function () {
   'use strict';
 
-  const DEBUG = false;          // true = log what is downloaded to the console
-  const MAX_CONNECTIONS = 32;   // downloads running at the same time
-  const AHEAD_SEGMENTS = 200;   // most segments to fetch ahead of the player
-  const AHEAD_SECONDS = 180;    // how much video to fetch ahead of the player
-  const FIRST_SECONDS = 60;     // fetch this much first, then the rest (faster start)
-  const CHUNK = 1024 * 1024;    // split segments bigger than this into parallel parts
-  const MAX_PLAYLISTS = 4;      // episodes remembered at once
+  const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   const VIDEO_HOST = /(^|\.)girigirilove\.com$/i;
+  const AHEAD_SEGMENTS = 200;   // most segments to fetch ahead of the player
+  const MAX_PLAYLISTS = 4;      // episodes remembered at once
 
-  const log = (...a) => DEBUG && console.log('%c[FastVideo]', 'color:#00a1d6', ...a);
-  const stats = window.__ggFastVideo = { served: 0, fallback: 0, prefetched: 0, bytes: 0 };
+  // ---------------------------------------------------------------
+  // 0. Settings (changed from the panel, saved in the site's storage)
+  // ---------------------------------------------------------------
+  const KEY = 'ggFastVideo.settings';
+  const DEFAULTS = Object.freeze({
+    enabled: true,          // speed-up on
+    connections: 32,        // downloads running at the same time
+    aheadSeconds: 180,      // how much video to fetch ahead of the player
+    firstSeconds: 60,       // fetch this much first, then the rest (faster start)
+    partBytes: 1048576,     // split segments bigger than this into parallel parts
+    button: true,           // show the round button
+    debug: false,           // log what is downloaded to the console
+    buttonX: null,          // round button position, 0..1 of the window (null = corner)
+    buttonY: null
+  });
+  const STOPS = Object.freeze({
+    connections: [4, 8, 16, 32, 64],
+    aheadSeconds: [30, 60, 120, 180, 300],
+    firstSeconds: [15, 30, 60, 90],
+    partBytes: [524288, 1048576, 2097152, 4194304]
+  });
+
+  function nearest(stops, value, fallback) {
+    const n = Number(value);
+    if (value === null || value === '' || typeof value === 'boolean' || !isFinite(n)) return fallback;
+    let best = stops[0];
+    for (const s of stops) if (Math.abs(s - n) < Math.abs(best - n)) best = s;
+    return best;
+  }
+
+  function normalize(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const out = {};
+    for (const k of ['enabled', 'button', 'debug']) {
+      out[k] = typeof src[k] === 'boolean' ? src[k] : DEFAULTS[k];
+    }
+    for (const k of Object.keys(STOPS)) out[k] = nearest(STOPS[k], src[k], DEFAULTS[k]);
+    out.firstSeconds = Math.min(out.firstSeconds, out.aheadSeconds);
+    for (const k of ['buttonX', 'buttonY']) {
+      const n = src[k];
+      out[k] = typeof n === 'number' && n >= 0 && n <= 1 ? n : null;
+    }
+    return out;
+  }
+
+  function readStored(text) {
+    try { return normalize(JSON.parse(text)); } catch (e) { return normalize(null); }
+  }
+
+  let settings = (() => {
+    try { return readStored(W.localStorage.getItem(KEY)); } catch (e) { return normalize(null); }
+  })();
+  const listeners = new Set();
+  const notify = () => { for (const fn of listeners) { try { fn(settings); } catch (e) { console.error('[FastVideo]', e); } } };
+
+  function update(patch) {
+    settings = normalize({ ...settings, ...patch });
+    try { W.localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) { /* storage blocked: keep in memory */ }
+    notify();
+    return settings;
+  }
+
+  function reset() {
+    return update({ ...DEFAULTS, buttonX: settings.buttonX, buttonY: settings.buttonY });
+  }
+
+  function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+  // Settings changed in another tab
+  W.addEventListener('storage', (e) => {
+    if (e.key !== KEY) return;
+    settings = readStored(e.newValue);
+    notify();
+  });
+
+  const log = (...a) => settings.debug && console.log('%c[FastVideo]', 'color:#ef4470', ...a);
+  const stats = { served: 0, fallback: 0, prefetched: 0, bytes: 0 };
+  const api = W.__ggFastVideo = {
+    DEFAULTS, STOPS, normalize, update, reset, onChange, stats,
+    get settings() { return settings; }
+  };
 
   // Keep the browser's own fetch: other scripts may wrap window.fetch later.
-  const nativeFetch = window.fetch.bind(window);
+  const nativeFetch = W.fetch.bind(W);
 
   const sameHost = (url) => {
     try { return VIDEO_HOST.test(new URL(url).hostname); } catch (e) { return false; }
@@ -228,7 +303,7 @@
   // ---------------------------------------------------------------
   // 4. Hand cached segments to the player's XMLHttpRequest
   // ---------------------------------------------------------------
-  const XHR = XMLHttpRequest.prototype;
+  const XHR = W.XMLHttpRequest.prototype;
   const realOpen = XHR.open;
   const realSend = XHR.send;
   const realSetHeader = XHR.setRequestHeader;
@@ -237,7 +312,7 @@
     this.__ggUrl = null;
     this.__ggRange = false;
     try {
-      const u = new URL(String(url), location.href).href;
+      const u = new URL(String(url), W.location.href).href;
       if (String(method).toUpperCase() === 'GET' && sameHost(u)) {
         this.__ggUrl = u;
         if (/\.m3u8(\?|$)/i.test(u)) {

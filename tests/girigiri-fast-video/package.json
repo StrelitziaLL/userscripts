@@ -1,0 +1,6 @@
+{
+  "name": "girigiri-fast-video-tests",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "jsdom": "^25.0.1" }
+}
