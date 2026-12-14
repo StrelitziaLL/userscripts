@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.6
+// @version      2.7
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -24,7 +24,9 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.6: the account switcher (click your profile picture) and the Google apps menu
+/* 2.7: no white edge around the account switcher.
+
+   2.6: the account switcher (click your profile picture) and the Google apps menu
    are dark too, using Google's own dark version of them, as on Google Search.
 
    2.4 changes:
@@ -180,7 +182,10 @@ img.gdm-logo-flip { filter: invert(1) hue-rotate(180deg) !important; }`;
 
   /* Photos, attachments and video keep their real colours everywhere. */
   const COMMON_CSS = `
-img, video { mix-blend-mode: normal !important; }`;
+img, video { mix-blend-mode: normal !important; }
+/* Dark Reader marks every frame as dark, so Chrome paints a white backdrop behind the
+   see-through corners of the account switcher. Google Search marks it light; do the same. */
+iframe[src*="//ogs.google.com/"] { color-scheme: light !important; }`;
 
   /* Pick the fix for this page. Gmail's Chat frames (mail.google.com/chat/...)
      use the Google Chat fix, since they show the Chat app. */
