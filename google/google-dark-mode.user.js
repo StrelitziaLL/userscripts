@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.5
+// @version      2.6
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
-// @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
+// @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
 // @match        https://mail.google.com/*
 // @match        https://chat.google.com/*
 // @match        https://meet.google.com/*
+// @match        https://ogs.google.com/*
 // @run-at       document-start
 // @inject-into  content
 // @require      https://cdn.jsdelivr.net/npm/darkreader@4.9.135/darkreader.js#sha256=6bc5cb7bc3dd4014902a73898cfad95e07474755d64abbfe9e7bac02c2f59937
@@ -23,7 +24,10 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.4 changes:
+/* 2.6: the account switcher (click your profile picture) and the Google apps menu
+   are dark too, using Google's own dark version of them, as on Google Search.
+
+   2.4 changes:
    - The script may only fetch style sheets and images from Google's own servers
      (was: any website), and those requests no longer carry your Google cookies.
    - The Dark Reader address now carries a fingerprint (sha256) of the official
@@ -39,6 +43,26 @@
   'use strict';
 
   const log = (...a) => console.info('[Google Dark Mode]', location.hostname + location.pathname.slice(0, 15), ...a);
+
+  /* ---------------- account switcher and apps menu ----------------
+     The popups under your profile picture and the apps grid come from ogs.google.com
+     in an embedded frame. Google has a dark version of them: Google Search asks for it
+     by adding "dm=" to the frame's address while it is dark, and Gmail never does. So
+     inside such a frame shown by Gmail, Chat or Meet, reload it once with "dm=" while
+     dark mode is on. Frames on other Google pages are left alone. */
+  if (location.hostname === 'ogs.google.com') {
+    const params = new URLSearchParams(location.search);
+    const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) || params.get('origin') || '';
+    if (!/^https:\/\/(mail|chat|meet)\.google\.com$/.test(parent) || params.has('dm')) return;
+    const m = GM_getValue('mode', 'follow');
+    const shared = GM_getValue('chromeDark', null);
+    const dark = m === 'always' || (m !== 'off' &&
+      (shared === null ? matchMedia('(prefers-color-scheme: dark)').matches : shared));
+    if (dark) location.replace(location.origin + location.pathname +
+      (location.search ? location.search + '&' : '?') + 'dm=' + location.hash);
+    return;
+  }
+
   const DR = window.DarkReader;
   if (!DR) { log('Dark Reader library did not load'); return; }
 
