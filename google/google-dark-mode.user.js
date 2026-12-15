@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      3.0
+// @version      3.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -24,7 +24,11 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 3.0: the account switcher works again. 2.6 to 2.9 asked Google for its own dark
+/* 3.1: icons get their dark colours right away instead of a few seconds late: the
+   script reads Gmail's icons and style sheets straight from Google's servers (and
+   Chrome's cache) instead of through Violentmonkey, which stays as a backup.
+
+   3.0: the account switcher works again. 2.6 to 2.9 asked Google for its own dark
    version of it ("dm="), which made it say "Something went wrong". Now the switcher
    and the apps menu are darkened like the rest of Gmail, with no white edge.
 
@@ -197,8 +201,18 @@ html, body { background: transparent !important; }`;
   }
   const FIX = fixFor();
 
-  /* Let Dark Reader read the sites' style sheets from Google's other servers. */
-  DR.setFetchMethod(url => new Promise((resolve, reject) => {
+  /* Let Dark Reader read the sites' style sheets and icons from Google's other servers.
+     Google's servers allow Gmail, Chat and Meet to read them directly, which is fast
+     and comes from Chrome's cache after the first visit; going through Violentmonkey
+     (the backup) took a few seconds, so icons showed up late or in the wrong colour.
+     Either way, only Google's own servers, and without your Google cookies. */
+  const GOOGLE = /^https:\/\/([a-z0-9-]+\.)*(gstatic\.com|googleapis\.com|google\.com|googleusercontent\.com)\//;
+  DR.setFetchMethod(url => (GOOGLE.test(url)
+    ? fetch(url, { mode: 'cors', credentials: 'omit' })
+        .then(r => { if (!r.ok) throw new Error(r.status + ' ' + url); return r; })
+    : Promise.reject(new Error('not Google')))
+    .catch(() => gmFetch(url)));
+  const gmFetch = url => new Promise((resolve, reject) => {
     GM_xmlhttpRequest({
       method: 'GET', url, responseType: 'blob', timeout: 30000,
       anonymous: true,   // style sheets and pictures don't need your Google login
@@ -208,7 +222,7 @@ html, body { background: transparent !important; }`;
       onerror: () => reject(new Error('Network error ' + url)),
       ontimeout: () => reject(new Error('Timeout ' + url)),
     });
-  }));
+  });
 
   /* ---------------- Gmail logo ----------------
      The "Gmail" letters are part of the logo picture (dark grey). Gmail has a version
