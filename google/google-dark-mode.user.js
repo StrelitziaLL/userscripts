@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.7
+// @version      2.8
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -24,7 +24,11 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.7: no white edge around the account switcher.
+/* 2.8: Gmail, Chat and Meet ask for the dark account switcher when they open it,
+   so it loads once instead of reloading itself, which could end in "Something went
+   wrong".
+
+   2.7: no white edge around the account switcher.
 
    2.6: the account switcher (click your profile picture) and the Google apps menu
    are dark too, using Google's own dark version of them, as on Google Search.
@@ -49,9 +53,11 @@
   /* ---------------- account switcher and apps menu ----------------
      The popups under your profile picture and the apps grid come from ogs.google.com
      in an embedded frame. Google has a dark version of them: Google Search asks for it
-     by adding "dm=" to the frame's address while it is dark, and Gmail never does. So
-     inside such a frame shown by Gmail, Chat or Meet, reload it once with "dm=" while
-     dark mode is on. Frames on other Google pages are left alone. */
+     by adding "dm=" to the frame's address while it is dark, and Gmail never does.
+     Gmail, Chat and Meet add "dm=" to the frame's address before it loads (see
+     askForDarkPopups below), so it loads once, like on Google Search. This part is
+     only a backup for a frame that slipped past: it reloads itself once with "dm=".
+     Frames on other Google pages are left alone. */
   if (location.hostname === 'ogs.google.com') {
     const params = new URLSearchParams(location.search);
     const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) || params.get('origin') || '';
@@ -326,6 +332,32 @@ iframe[src*="//ogs.google.com/"] { color-scheme: light !important; }`;
       }));
   }
   if (isTop) buildMenu();
+
+  /* ---------------- dark account switcher, asked for by the page ----------------
+     When Gmail, Chat or Meet adds the account switcher or apps menu frame, put "dm="
+     in its address before it has loaded. The frame then loads once, started by Gmail
+     itself, instead of loading and reloading itself (which could leave it showing
+     "Something went wrong"). */
+  const OGS = /^https:\/\/ogs\.google\.com\//;
+  function askForDark(f) {
+    const src = f.getAttribute('src') || '';
+    if (!OGS.test(src) || !wanted()) return;
+    const hashAt = src.indexOf('#');
+    const base = hashAt < 0 ? src : src.slice(0, hashAt);
+    const hash = hashAt < 0 ? '' : src.slice(hashAt);
+    if (/[?&]dm=/.test(base)) return;
+    f.setAttribute('src', base + (base.includes('?') ? '&' : '?') + 'dm=' + hash);
+  }
+  new MutationObserver(muts => {
+    for (const m of muts) {
+      if (m.type === 'attributes') { if (m.target.tagName === 'IFRAME') askForDark(m.target); continue; }
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'IFRAME') askForDark(n);
+        else if (n.firstElementChild) for (const f of n.getElementsByTagName('iframe')) askForDark(f);
+      }
+    }
+  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 
   // Start as early as possible (no white flash), but only once the page has a <head>.
   function start() { ready = true; apply(); }
