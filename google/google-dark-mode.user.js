@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.9
+// @version      3.0
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -24,17 +24,9 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.9: the account switcher works again ("Something went wrong" most likely came
-   from 2.7's white-edge fix); the white edge is now fixed inside the switcher.
-
-   2.8: Gmail, Chat and Meet ask for the dark account switcher when they open it,
-   so it loads once instead of reloading itself, which could end in "Something went
-   wrong".
-
-   2.7: no white edge around the account switcher.
-
-   2.6: the account switcher (click your profile picture) and the Google apps menu
-   are dark too, using Google's own dark version of them, as on Google Search.
+/* 3.0: the account switcher works again. 2.6 to 2.9 asked Google for its own dark
+   version of it ("dm="), which made it say "Something went wrong". Now the switcher
+   and the apps menu are darkened like the rest of Gmail, with no white edge.
 
    2.4 changes:
    - The script may only fetch style sheets and images from Google's own servers
@@ -55,35 +47,14 @@
 
   /* ---------------- account switcher and apps menu ----------------
      The popups under your profile picture and the apps grid come from ogs.google.com
-     in an embedded frame. Google has a dark version of them: Google Search asks for it
-     by adding "dm=" to the frame's address while it is dark, and Gmail never does.
-     Gmail, Chat and Meet add "dm=" to the frame's address before it loads (see
-     askForDark below), so it loads once, like on Google Search. This part is only a
-     backup for a frame that slipped past: it reloads itself once with "dm=".
+     in an embedded frame. Inside Gmail, Chat and Meet they are darkened like the rest
+     of the page. Their address is never changed: asking Google for its own dark
+     version ("dm=", 2.6 to 2.9) made the account switcher say "Something went wrong".
      Frames on other Google pages are left alone. */
   if (location.hostname === 'ogs.google.com') {
-    const params = new URLSearchParams(location.search);
-    const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) || params.get('origin') || '';
+    const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) ||
+      new URLSearchParams(location.search).get('origin') || '';
     if (!/^https:\/\/(mail|chat|meet)\.google\.com$/.test(parent)) return;
-    if (params.has('dm')) {
-      /* Dark Reader marks Gmail's frames as dark, and this page doesn't say it is
-         dark, so Chrome paints a white box behind the popup's rounded corners. Say
-         it is dark here too. (2.7 marked the frame light from Gmail's side instead,
-         which most likely made the switcher show "Something went wrong".) */
-      const markDark = () => document.documentElement.style.setProperty('color-scheme', 'dark', 'important');
-      if (document.documentElement) markDark();
-      else new MutationObserver((_, mo) => {
-        if (document.documentElement) { mo.disconnect(); markDark(); }
-      }).observe(document, { childList: true });
-      return;
-    }
-    const m = GM_getValue('mode', 'follow');
-    const shared = GM_getValue('chromeDark', null);
-    const dark = m === 'always' || (m !== 'off' &&
-      (shared === null ? matchMedia('(prefers-color-scheme: dark)').matches : shared));
-    if (dark) location.replace(location.origin + location.pathname +
-      (location.search ? location.search + '&' : '?') + 'dm=' + location.hash);
-    return;
   }
 
   const DR = window.DarkReader;
@@ -205,6 +176,13 @@ img.gdm-logo-flip { filter: invert(1) hue-rotate(180deg) !important; }`;
   const COMMON_CSS = `
 img, video { mix-blend-mode: normal !important; }`;
 
+  /* Account switcher and apps menu: the popup is a rounded card on a see-through page.
+     Keep the page see-through, and say it is dark like the Gmail page around it, so
+     Chrome doesn't paint a white box behind the card's rounded corners. */
+  const OGS_CSS = `
+:root { color-scheme: dark !important; }
+html, body { background: transparent !important; }`;
+
   /* Pick the fix for this page. Gmail's Chat frames (mail.google.com/chat/...)
      use the Google Chat fix, since they show the Chat app. */
   function fixFor() {
@@ -214,6 +192,7 @@ img, video { mix-blend-mode: normal !important; }`;
     const base = { ...empty, ...(SITE_FIXES[key] || {}) };
     let css = (base.css || '') + '\n' + COMMON_CSS;
     if (key === 'mail.google.com') css += '\n' + ((SITE_FIXES['chat.google.com'] || {}).css || '') + '\n' + INBOX_CSS;
+    if (key === 'ogs.google.com') css += '\n' + OGS_CSS;
     return { ...base, css };
   }
   const FIX = fixFor();
@@ -344,32 +323,6 @@ img, video { mix-blend-mode: normal !important; }`;
       }));
   }
   if (isTop) buildMenu();
-
-  /* ---------------- dark account switcher, asked for by the page ----------------
-     When Gmail, Chat or Meet adds the account switcher or apps menu frame, put "dm="
-     in its address before it has loaded. The frame then loads once, started by Gmail
-     itself, instead of loading and reloading itself (which could leave it showing
-     "Something went wrong"). */
-  const OGS = /^https:\/\/ogs\.google\.com\//;
-  function askForDark(f) {
-    const src = f.getAttribute('src') || '';
-    if (!OGS.test(src) || !wanted()) return;
-    const hashAt = src.indexOf('#');
-    const base = hashAt < 0 ? src : src.slice(0, hashAt);
-    const hash = hashAt < 0 ? '' : src.slice(hashAt);
-    if (/[?&]dm=/.test(base)) return;
-    f.setAttribute('src', base + (base.includes('?') ? '&' : '?') + 'dm=' + hash);
-  }
-  new MutationObserver(muts => {
-    for (const m of muts) {
-      if (m.type === 'attributes') { if (m.target.tagName === 'IFRAME') askForDark(m.target); continue; }
-      for (const n of m.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (n.tagName === 'IFRAME') askForDark(n);
-        else if (n.firstElementChild) for (const f of n.getElementsByTagName('iframe')) askForDark(f);
-      }
-    }
-  }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
 
   // Start as early as possible (no white flash), but only once the page has a <head>.
   function start() { ready = true; apply(); }
