@@ -1,7 +1,7 @@
-// ==UserScript==
+﻿// ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      2.8
+// @version      2.9
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -24,7 +24,10 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.8: Gmail, Chat and Meet ask for the dark account switcher when they open it,
+/* 2.9: the account switcher works again ("Something went wrong" most likely came from 2.7's
+   white-edge fix); the white edge is now fixed inside the switcher instead.
+
+   2.8: Gmail, Chat and Meet ask for the dark account switcher when they open it,
    so it loads once instead of reloading itself, which could end in "Something went
    wrong".
 
@@ -55,13 +58,25 @@
      in an embedded frame. Google has a dark version of them: Google Search asks for it
      by adding "dm=" to the frame's address while it is dark, and Gmail never does.
      Gmail, Chat and Meet add "dm=" to the frame's address before it loads (see
-     askForDarkPopups below), so it loads once, like on Google Search. This part is
-     only a backup for a frame that slipped past: it reloads itself once with "dm=".
+     askForDark below), so it loads once, like on Google Search. This part is only a
+     backup for a frame that slipped past: it reloads itself once with "dm=".
      Frames on other Google pages are left alone. */
   if (location.hostname === 'ogs.google.com') {
     const params = new URLSearchParams(location.search);
     const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) || params.get('origin') || '';
-    if (!/^https:\/\/(mail|chat|meet)\.google\.com$/.test(parent) || params.has('dm')) return;
+    if (!/^https:\/\/(mail|chat|meet)\.google\.com$/.test(parent)) return;
+    if (params.has('dm')) {
+      /* Dark Reader marks Gmail's frames as dark, and this page doesn't say it is
+         dark, so Chrome paints a white box behind the popup's rounded corners. Say
+         it is dark here too. (2.7 marked the frame light from Gmail's side instead,
+         which made the switcher show "Something went wrong".) */
+      const markDark = () => document.documentElement.style.setProperty('color-scheme', 'dark', 'important');
+      if (document.documentElement) markDark();
+      else new MutationObserver((_, mo) => {
+        if (document.documentElement) { mo.disconnect(); markDark(); }
+      }).observe(document, { childList: true });
+      return;
+    }
     const m = GM_getValue('mode', 'follow');
     const shared = GM_getValue('chromeDark', null);
     const dark = m === 'always' || (m !== 'off' &&
@@ -188,10 +203,7 @@ img.gdm-logo-flip { filter: invert(1) hue-rotate(180deg) !important; }`;
 
   /* Photos, attachments and video keep their real colours everywhere. */
   const COMMON_CSS = `
-img, video { mix-blend-mode: normal !important; }
-/* Dark Reader marks every frame as dark, so Chrome paints a white backdrop behind the
-   see-through corners of the account switcher. Google Search marks it light; do the same. */
-iframe[src*="//ogs.google.com/"] { color-scheme: light !important; }`;
+img, video { mix-blend-mode: normal !important; }`;
 
   /* Pick the fix for this page. Gmail's Chat frames (mail.google.com/chat/...)
      use the Google Chat fix, since they show the Chat app. */
@@ -257,16 +269,16 @@ iframe[src*="//ogs.google.com/"] { color-scheme: light !important; }`;
     }
   }
 
-  // Gmail redraws its header now and then, so keep checking the logo — but only
+  // Gmail redraws its header now and then, so keep checking the logo â€” but only
   // in the main Gmail page; Chat/Meet and embedded frames have no Gmail logo.
   if (host === 'mail.google.com' && isTop) setInterval(fixLogo, 1000);
 
   /* ---------------- when to be dark ---------------- */
 
   /* Modes (Violentmonkey menu), shared by Gmail, Chat and Meet:
-       follow – dark only while Chrome is set to dark (default)
-       always – always dark
-       off    – never dark                                          */
+       follow â€“ dark only while Chrome is set to dark (default)
+       always â€“ always dark
+       off    â€“ never dark                                          */
   const MODES = {
     follow: 'Follow Chrome (dark when Chrome is dark)',
     always: 'Always dark',
@@ -324,7 +336,7 @@ iframe[src*="//ogs.google.com/"] { color-scheme: light !important; }`;
   function buildMenu() {
     if (typeof GM_unregisterMenuCommand === 'function') menuIds.forEach(id => GM_unregisterMenuCommand(id));
     menuIds = Object.keys(MODES).map(m =>
-      GM_registerMenuCommand((m === mode ? '● ' : '○ ') + MODES[m], () => {
+      GM_registerMenuCommand((m === mode ? 'â— ' : 'â—‹ ') + MODES[m], () => {
         mode = m;
         GM_setValue('mode', m);
         apply();
