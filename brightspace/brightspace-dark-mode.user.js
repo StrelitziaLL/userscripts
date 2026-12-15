@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.7
+// @version      1.8
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.7: big pictures are dim from the moment they appear on a new page or sub-page (they
+/* 1.8: the Add a File dialog (My Computer, My Locker, Group Locker, Google Drive)
+   shows its labels and icons in light grey (they were dark grey, nearly invisible).
+   1.7: big pictures are dim from the moment they appear on a new page or sub-page (they
    used to show bright for a couple of seconds first). Small icons are never dimmed.
    1.5: the ticks in NYU's "Email notifications" widget are white on violet (were a
    faint dark tick on dark green).
@@ -211,6 +213,16 @@ span:has(> img[src*="notifications/icons/check.svg" i]) {
 }
 img[src*="notifications/icons/" i] {
     filter: brightness(0) invert(1) !important;
+}
+/* Lists in Brightspace's older dialogs (like Add a File: My Computer, My Locker,
+   Group Locker, Google Drive). Each row's label and icon end up flipped back to
+   their original dark grey (the row is inverted twice), so give them light colours
+   directly. Only D2L's own one-colour UI icons (images/tier1) are lightened. */
+.d2l-datalist-item-content .d2l-textblock {
+    color: #e6e6e6 !important;
+}
+.d2l-datalist-item-content img[src*="/images/tier1/" i] {
+    filter: brightness(0) invert(0.9) !important;
 }
 /* Photos, course images and video keep their real colours. */
 img, video {
