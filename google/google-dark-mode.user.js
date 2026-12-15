@@ -1,4 +1,4 @@
-﻿// ==UserScript==
+// ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
 // @version      2.9
@@ -24,8 +24,8 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 2.9: the account switcher works again ("Something went wrong" most likely came from 2.7's
-   white-edge fix); the white edge is now fixed inside the switcher instead.
+/* 2.9: the account switcher works again ("Something went wrong" most likely came
+   from 2.7's white-edge fix); the white edge is now fixed inside the switcher.
 
    2.8: Gmail, Chat and Meet ask for the dark account switcher when they open it,
    so it loads once instead of reloading itself, which could end in "Something went
@@ -69,7 +69,7 @@
       /* Dark Reader marks Gmail's frames as dark, and this page doesn't say it is
          dark, so Chrome paints a white box behind the popup's rounded corners. Say
          it is dark here too. (2.7 marked the frame light from Gmail's side instead,
-         which made the switcher show "Something went wrong".) */
+         which most likely made the switcher show "Something went wrong".) */
       const markDark = () => document.documentElement.style.setProperty('color-scheme', 'dark', 'important');
       if (document.documentElement) markDark();
       else new MutationObserver((_, mo) => {
@@ -269,16 +269,16 @@ img, video { mix-blend-mode: normal !important; }`;
     }
   }
 
-  // Gmail redraws its header now and then, so keep checking the logo â€” but only
+  // Gmail redraws its header now and then, so keep checking the logo — but only
   // in the main Gmail page; Chat/Meet and embedded frames have no Gmail logo.
   if (host === 'mail.google.com' && isTop) setInterval(fixLogo, 1000);
 
   /* ---------------- when to be dark ---------------- */
 
   /* Modes (Violentmonkey menu), shared by Gmail, Chat and Meet:
-       follow â€“ dark only while Chrome is set to dark (default)
-       always â€“ always dark
-       off    â€“ never dark                                          */
+       follow – dark only while Chrome is set to dark (default)
+       always – always dark
+       off    – never dark                                          */
   const MODES = {
     follow: 'Follow Chrome (dark when Chrome is dark)',
     always: 'Always dark',
@@ -336,7 +336,7 @@ img, video { mix-blend-mode: normal !important; }`;
   function buildMenu() {
     if (typeof GM_unregisterMenuCommand === 'function') menuIds.forEach(id => GM_unregisterMenuCommand(id));
     menuIds = Object.keys(MODES).map(m =>
-      GM_registerMenuCommand((m === mode ? 'â— ' : 'â—‹ ') + MODES[m], () => {
+      GM_registerMenuCommand((m === mode ? '● ' : '○ ') + MODES[m], () => {
         mode = m;
         GM_setValue('mode', m);
         apply();
