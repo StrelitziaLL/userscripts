@@ -7,7 +7,7 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 
 | Script | What it does | Install |
 |---|---|---|
-| Google Dark Mode (Gmail, Chat, Meet) | Dark mode for Gmail, Google Chat and Meet (account switcher and apps menu included) that follows Chrome's light/dark setting | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js) |
+| Google Dark Mode (Gmail, Chat, Meet) | Dark mode for Gmail, Google Chat and Meet (account switcher, apps menu and Gmail's Calendar, Keep, Tasks and Contacts side panel included) that follows Chrome's light/dark setting | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js) |
 
 ## NYU Brightspace (`brightspace/`)
 

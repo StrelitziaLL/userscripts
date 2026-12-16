@@ -1,14 +1,18 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      3.1
+// @version      3.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
-// @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher and apps menu inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
+// @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher, the apps menu and Gmail's side panel (Calendar, Keep, Tasks, Contacts) inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
 // @match        https://mail.google.com/*
 // @match        https://chat.google.com/*
 // @match        https://meet.google.com/*
 // @match        https://ogs.google.com/*
+// @match        https://calendar.google.com/*
+// @match        https://keep.google.com/*
+// @match        https://tasks.google.com/*
+// @match        https://contacts.google.com/*
 // @run-at       document-start
 // @inject-into  content
 // @require      https://cdn.jsdelivr.net/npm/darkreader@4.9.135/darkreader.js#sha256=6bc5cb7bc3dd4014902a73898cfad95e07474755d64abbfe9e7bac02c2f59937
@@ -24,7 +28,12 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 3.1: icons get their dark colours right away instead of a few seconds late: the
+/* 3.2: the side panel on the right of Gmail (Calendar, Keep, Tasks, Contacts) is dark
+   too. Those apps open there in embedded frames from their own sites, so the script
+   now runs on those sites, but only inside Gmail, Chat or Meet: Calendar, Keep,
+   Tasks and Contacts opened in their own tab are left alone.
+
+   3.1: icons get their dark colours right away instead of a few seconds late: the
    script reads Gmail's icons and style sheets straight from Google's servers (and
    Chrome's cache) instead of through Violentmonkey, which stays as a backup.
 
@@ -59,6 +68,20 @@
     const parent = (location.ancestorOrigins && location.ancestorOrigins[0]) ||
       new URLSearchParams(location.search).get('origin') || '';
     if (!/^https:\/\/(mail|chat|meet)\.google\.com$/.test(parent)) return;
+  }
+
+  /* ---------------- Gmail's side panel ----------------
+     Calendar, Keep, Tasks and Contacts in the panel on the right come from their own
+     sites in embedded frames. Darken them only when they sit inside Gmail, Chat or
+     Meet; opened in their own tab, they are left alone. */
+  const PANEL_HOSTS = ['calendar.google.com', 'keep.google.com', 'tasks.google.com', 'contacts.google.com'];
+  if (PANEL_HOSTS.includes(location.hostname)) {
+    if (window.top === window.self) return;
+    const OURS = /^https:\/\/(mail|chat|meet)\.google\.com\/?$/;
+    const ancestors = Array.from(location.ancestorOrigins || []);
+    const param = new URLSearchParams(location.search).get('origin') || '';
+    const ref = (document.referrer.match(/^https:\/\/[^/]+/) || [''])[0];
+    if (!ancestors.concat(param, ref).some(o => OURS.test(o))) return;
   }
 
   const DR = window.DarkReader;
@@ -140,6 +163,64 @@
         ".AGlBub",
         ".dAzsef"
       ],
+      "ignoreCSSUrl": [],
+      "disableStyleSheetsProxy": false
+    },
+    "calendar.google.com": {
+      "url": [
+        "calendar.google.com"
+      ],
+      "invert": [
+        "div[style*=\"gm_add_black\"]",
+        ".wRfGxb > svg > path:first-child"
+      ],
+      "css": "div[role=\"checkbox\"] > div > div > div {\n    border: 1px solid ${black} !important;\n}\ndiv[role=\"dialog\"] div[role=\"slider\"][data-saturation] div:nth-child(2) {\n    background-image: linear-gradient(to right,#fff 0%,rgba(255,255,255,0) 100%) !important;\n}",
+      "ignoreInlineStyle": [
+        "div[role=\"checkbox\"]",
+        "div[role=\"dialog\"] div[role=\"slider\"]",
+        "div[role=\"dialog\"] div[role=\"slider\"] div[style]",
+        "div[role=\"dialog\"] div[role=\"button\"][data-contrast]"
+      ],
+      "ignoreImageAnalysis": [],
+      "ignoreCSSUrl": [],
+      "disableStyleSheetsProxy": false
+    },
+    "contacts.google.com": {
+      "url": [
+        "contacts.google.com"
+      ],
+      "invert": [
+        "img[src*=\"rotate\"]"
+      ],
+      "css": "img[src^=\"https://ssl.gstatic.com/social/contactsui/images/emptycontacts/emptycontacts_animation_\"],\ndiv > c-wiz[data-p^='%.@.[[1,3'] > div > div > div > div > div:first-child {\n    filter: invert(93.7%) hue-rotate(180deg) contrast(90.6%) !important;\n}",
+      "ignoreInlineStyle": [],
+      "ignoreImageAnalysis": [],
+      "ignoreCSSUrl": [],
+      "disableStyleSheetsProxy": false
+    },
+    "keep.google.com": {
+      "url": [
+        "keep.google.com"
+      ],
+      "invert": [
+        ".gb_hc"
+      ],
+      "css": "",
+      "ignoreInlineStyle": [],
+      "ignoreImageAnalysis": [],
+      "ignoreCSSUrl": [],
+      "disableStyleSheetsProxy": false
+    },
+    "tasks.google.com": {
+      "url": [
+        "tasks.google.com"
+      ],
+      "invert": [
+        "div[role=\"listitem\"] > div > div > div[role=\"presentation\"]"
+      ],
+      "css": "",
+      "ignoreInlineStyle": [],
+      "ignoreImageAnalysis": [],
       "ignoreCSSUrl": [],
       "disableStyleSheetsProxy": false
     },
