@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      3.2
+// @version      3.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher, the apps menu and Gmail's side panel (Calendar, Keep, Tasks, Contacts) inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -28,7 +28,11 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 3.2: the side panel on the right of Gmail (Calendar, Keep, Tasks, Contacts) is dark
+/* 3.3: the pictures in Keep, Tasks and Contacts in the side panel (like the folder
+   above "No notes yet") no longer sit in a black box: their background now matches
+   the panel.
+
+   3.2: the side panel on the right of Gmail (Calendar, Keep, Tasks, Contacts) is dark
    too. Those apps open there in embedded frames from their own sites, so the script
    now runs on those sites, but only inside Gmail, Chat or Meet: Calendar, Keep,
    Tasks and Contacts opened in their own tab are left alone.
@@ -264,6 +268,13 @@ img, video { mix-blend-mode: normal !important; }`;
   /* Account switcher and apps menu: the popup is a rounded card on a see-through page.
      Keep the page see-through, and say it is dark like the Gmail page around it, so
      Chrome doesn't paint a white box behind the card's rounded corners. */
+  /* Side panel pictures (like Keep's "No notes yet" folder) are drawn on white. Dark
+     Reader turns that white into black, which shows as a black box on the grey panel.
+     Blending with "lighten" lets the grey panel show through the black, while the
+     coloured parts of the picture stay as they are. */
+  const PANEL_CSS = `
+.gdm-blend { mix-blend-mode: lighten !important; }`;
+
   const OGS_CSS = `
 :root { color-scheme: dark !important; }
 html, body { background: transparent !important; }`;
@@ -278,6 +289,7 @@ html, body { background: transparent !important; }`;
     let css = (base.css || '') + '\n' + COMMON_CSS;
     if (key === 'mail.google.com') css += '\n' + ((SITE_FIXES['chat.google.com'] || {}).css || '') + '\n' + INBOX_CSS;
     if (key === 'ogs.google.com') css += '\n' + OGS_CSS;
+    if (PANEL_HOSTS.includes(key)) css += '\n' + PANEL_CSS;
     return { ...base, css };
   }
   const FIX = fixFor();
@@ -346,6 +358,29 @@ html, body { background: transparent !important; }`;
   // Gmail redraws its header now and then, so keep checking the logo — but only
   // in the main Gmail page; Chat/Meet and embedded frames have no Gmail logo.
   if (host === 'mail.google.com' && isTop) setInterval(fixLogo, 1000);
+
+  /* ---------------- side panel pictures ----------------
+     Mark the large pictures in Keep, Tasks and Contacts (drawn as backgrounds) so
+     PANEL_CSS can blend them into the panel. Calendar is skipped: it has none, and
+     its day grid is big. */
+  const PICTURE_HOSTS = ['keep.google.com', 'tasks.google.com', 'contacts.google.com'];
+  function fixPictures() {
+    if (!PICTURE_HOSTS.includes(host) || !document.body) return;
+    for (const el of document.body.querySelectorAll('*')) {
+      if (el.classList.contains('gdm-blend')) continue;
+      const cs = getComputedStyle(el);
+      if (!/url\(/.test(cs.backgroundImage)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 64 && r.height >= 64) el.classList.add('gdm-blend');
+    }
+  }
+  if (PICTURE_HOSTS.includes(host)) {
+    let timer = 0;
+    new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(fixPictures, 300);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+  }
 
   /* ---------------- when to be dark ---------------- */
 
