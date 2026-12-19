@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Google Dark Mode (Gmail, Chat, Meet)
 // @namespace    linze.gmail-dark
-// @version      3.3
+// @version      3.4
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js
 // @description  Dark mode for Gmail (including its built-in Chat panel), Google Chat and Google Meet, plus the account switcher, the apps menu and Gmail's side panel (Calendar, Keep, Tasks, Contacts) inside them. Follows Chrome's Light/Dark setting, uses Google's dark grey, and makes unread emails stand out clearly.
@@ -28,7 +28,12 @@
 // @connect      googleusercontent.com
 // ==/UserScript==
 
-/* 3.3: the pictures in Keep, Tasks and Contacts in the side panel (like the folder
+/* 3.4: lighter on the computer. In the side panel (Keep, Tasks, Contacts), only the
+   parts of the page that just changed are checked for pictures, instead of the whole
+   page after every change, and nothing is checked while the page is light. The Gmail
+   logo check runs only while dark mode is on.
+
+   3.3: the pictures in Keep, Tasks and Contacts in the side panel (like the folder
    above "No notes yet") no longer sit in a black box: their background now matches
    the panel.
 
@@ -355,30 +360,53 @@ html, body { background: transparent !important; }`;
     }
   }
 
-  // Gmail redraws its header now and then, so keep checking the logo — but only
-  // in the main Gmail page; Chat/Meet and embedded frames have no Gmail logo.
-  if (host === 'mail.google.com' && isTop) setInterval(fixLogo, 1000);
+  // Gmail redraws its header now and then, so keep checking the logo while dark
+  // (a light page already has the normal logo) — only in the main Gmail page; Chat,
+  // Meet and embedded frames have no Gmail logo. A once-a-second look for one kind of
+  // picture costs less than watching every change Gmail makes to its page.
+  let logoTimer = 0;
+  function watchLogo() {
+    if (host !== 'mail.google.com' || !isTop) return;
+    if (on && !logoTimer) logoTimer = setInterval(fixLogo, 1000);
+    else if (!on && logoTimer) { clearInterval(logoTimer); logoTimer = 0; }
+  }
 
   /* ---------------- side panel pictures ----------------
      Mark the large pictures in Keep, Tasks and Contacts (drawn as backgrounds) so
      PANEL_CSS can blend them into the panel. Calendar is skipped: it has none, and
      its day grid is big. */
   const PICTURE_HOSTS = ['keep.google.com', 'tasks.google.com', 'contacts.google.com'];
-  function fixPictures() {
-    if (!PICTURE_HOSTS.includes(host) || !document.body) return;
-    for (const el of document.body.querySelectorAll('*')) {
-      if (el.classList.contains('gdm-blend')) continue;
-      const cs = getComputedStyle(el);
-      if (!/url\(/.test(cs.backgroundImage)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width >= 64 && r.height >= 64) el.classList.add('gdm-blend');
+  function markPicture(el) {
+    if (el.classList.contains('gdm-blend')) return;
+    if (!/url\(/.test(getComputedStyle(el).backgroundImage)) return;
+    const r = el.getBoundingClientRect();
+    if (r.width >= 64 && r.height >= 64) el.classList.add('gdm-blend');
+  }
+  // Check these elements and everything inside them (the whole page when none given).
+  function fixPictures(roots) {
+    if (!on || !PICTURE_HOSTS.includes(host) || !document.body) return;
+    for (const root of roots || [document.body]) {
+      if (!root.isConnected) continue;
+      markPicture(root);
+      for (const el of root.querySelectorAll('*')) markPicture(el);
     }
   }
+  const changed = new Set();
   if (PICTURE_HOSTS.includes(host)) {
     let timer = 0;
-    new MutationObserver(() => {
+    new MutationObserver((records) => {
+      if (!on) return;
+      for (const r of records) {
+        if (r.type === 'attributes') changed.add(r.target);
+        else for (const n of r.addedNodes) if (n.nodeType === 1) changed.add(n);
+      }
       clearTimeout(timer);
-      timer = setTimeout(fixPictures, 300);
+      timer = setTimeout(() => {
+        // Skip elements whose parent is also on the list: checking the parent covers them.
+        const roots = [...changed].filter(el => !el.parentElement || !changed.has(el.parentElement));
+        changed.clear();
+        fixPictures(roots);
+      }, 300);
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
   }
 
@@ -425,6 +453,8 @@ html, body { background: transparent !important; }`;
     catch (e) { log('error', e); }
     log(on ? 'dark' : 'light', '(mode: ' + mode + ', Chrome dark: ' + systemDark() + ', frame: ' + !isTop + ')');
     fixLogo();
+    watchLogo();
+    if (on) setTimeout(() => fixPictures(), 300);   // whole page once, then only what changes
   }
 
   // Switch instantly when Chrome changes between Light and Dark.
