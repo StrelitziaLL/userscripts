@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Faster Video Loading)
 // @namespace    linze.userscripts
-// @version      1.3
+// @version      1.4
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory. A round button on episode pages opens a panel to change all of this live.
@@ -12,7 +12,16 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.3 changes:
+/* 1.4 changes:
+   - If the video server starts refusing downloads (too many at once, or it is
+     having trouble), the script backs off: it pauses its extra downloads for a few
+     seconds (longer each time it happens again) and runs fewer at once, then
+     builds back up as downloads succeed. The player loads normally meanwhile.
+   - The panel shows how many pieces came from memory and how many the player
+     loaded itself, says when the server asked it to slow down, and says when this
+     video isn't one it can speed up (so it isn't silently doing nothing).
+
+   1.3 changes:
    - A round pink button on episode pages opens a settings panel: turn the
      speed-up on or off, change downloads at once, buffer ahead, fast start and
      part size, see live speed and how much is ready ahead, and hide the button
@@ -120,7 +129,7 @@
   });
 
   const log = (...a) => settings.debug && console.log('%c[FastVideo]', 'color:#ef4470', ...a);
-  const stats = { served: 0, fallback: 0, prefetched: 0, bytes: 0 };
+  const stats = { served: 0, fallback: 0, prefetched: 0, bytes: 0, backoffs: 0 };
   const api = W.__ggFastVideo = {
     DEFAULTS, STOPS, normalize, update, reset, onChange, stats,
     get settings() { return settings; }
@@ -176,11 +185,38 @@
   // ---------------------------------------------------------------
   // 2. Downloads: a small queue so we never open too many connections
   // ---------------------------------------------------------------
+  // Back-off: when downloads keep failing (the server refuses: 429, 403, 5xx, or
+  // the connection drops), pause the extra downloads and run fewer at once.
+  const health = { fails: [], until: 0, pause: 0, scale: 1, ok: 0 };
+  const cooling = () => Date.now() < health.until;
+  const limit = () => Math.max(1, Math.round(settings.connections * health.scale));
+  function noteFailure(e) {
+    if (!e || e.name === 'AbortError') return;
+    const now = Date.now();
+    health.ok = 0;
+    health.fails = health.fails.filter((t) => t > now - 10000);
+    health.fails.push(now);
+    if (health.fails.length < 3 || cooling()) return;
+    health.fails = [];
+    health.pause = Math.min(60000, health.pause ? health.pause * 2 : 5000);
+    health.until = now + health.pause;
+    health.scale = Math.max(1 / 16, health.scale / 2);
+    stats.backoffs++;
+    log('server is refusing downloads: pausing', health.pause / 1000, 's, then', limit(), 'at once');
+    setTimeout(() => { if (lastUrl && settings.enabled) prefetchAfter(lastUrl); }, health.pause + 50);
+  }
+  function noteSuccess() {
+    if (++health.ok < 8) return;
+    health.ok = 0;
+    if (health.scale < 1) health.scale = Math.min(1, health.scale * 2);
+    else health.pause = 0;   // fully recovered: a new back-off starts short again
+  }
+
   let active = 0;
   const waiting = [];
   // Wait for a free connection. A download cancelled while waiting leaves the line.
   const acquire = (urgent, signal) => new Promise((go, fail) => {
-    if (active < settings.connections) { active++; go(); return; }
+    if (active < limit()) { active++; go(); return; }
     const w = {};
     const onAbort = () => {
       const k = waiting.indexOf(w);
@@ -192,7 +228,7 @@
     if (urgent) waiting.unshift(w); else waiting.push(w);
   });
   // Start waiting downloads while there are free connections (the limit can change any time).
-  const pump = () => { while (waiting.length && active < settings.connections) waiting.shift().start(); };
+  const pump = () => { while (waiting.length && active < limit()) waiting.shift().start(); };
   const release = () => { active = Math.max(0, active - 1); pump(); };
 
   // Download speed: bytes received in the last 2 seconds.
@@ -283,11 +319,13 @@
     entry.promise = download(entry, url, urgent).then((buf) => {
       stats.bytes += buf.byteLength;
       entry.done = true;
+      noteSuccess();
       if (lastUrl && settings.enabled) setTimeout(() => prefetchAfter(lastUrl), 0);   // maybe start the next batch
       log('downloaded', url.split('/').slice(-2).join('/'), (buf.byteLength / 1024 | 0) + ' KB');
       return buf;
     });
     entry.promise.catch((e) => {
+      noteFailure(e);
       entry.answered();
       if (cache.get(url) === entry) cache.delete(url);
       if (e && e.name !== 'AbortError') log('download failed', url, e.message);
@@ -325,7 +363,7 @@
       keep.add(s.url);
       const entry = cache.get(s.url);
       if (!far && !(entry && entry.done)) firstPartDone = false;
-      if (!entry && (!far || firstPartDone)) { getSegment(s.url, false); stats.prefetched++; }
+      if (!entry && (!far || firstPartDone) && !cooling()) { getSegment(s.url, false); stats.prefetched++; }
     }
     for (const [u, entry] of cache) {
       const stale = entry.list && entry.list !== list && Date.now() - entry.list.used > 30000;
@@ -371,6 +409,12 @@
   XHR.send = function () {
     const url = this.__ggUrl;
     if (!url || !settings.enabled || this.__ggRange || this.responseType !== 'arraybuffer' || !segInfo.has(url)) {
+      return realSend.apply(this, arguments);
+    }
+    if (cooling() && !cache.has(url)) {
+      // Backing off: the player loads this piece itself; carry on from here after the pause.
+      lastUrl = url;
+      stats.fallback++;
       return realSend.apply(this, arguments);
     }
 
@@ -451,6 +495,15 @@
     pump();
   });
 
+  // false when a video is playing here but none of its pieces is one we can fetch
+  // (its playlist never went through us, or its pieces come from another server).
+  function handledHere() {
+    let v = null;
+    try { v = W.document.querySelector('video'); } catch (e) { /* none */ }
+    if (!v || v.readyState < 2) return true;   // nothing playing yet: don't judge
+    return playlists.some((p) => p.segs.some((seg) => seg.ok));
+  }
+
   // Seconds of video ready ahead of the playhead: the player's own buffer,
   // plus finished downloads that follow the last piece the player asked for.
   function readyAhead() {
@@ -476,7 +529,12 @@
   }
 
   Object.assign(api, {
-    status: () => ({ active, queued: waiting.length, bytesPerSecond: bytesPerSecond(), readyAhead: readyAhead() }),
+    status: () => ({
+      active, queued: waiting.length, bytesPerSecond: bytesPerSecond(), readyAhead: readyAhead(),
+      served: stats.served, fallback: stats.fallback,
+      pausedFor: Math.max(0, health.until - Date.now()) / 1000, limit: limit(),
+      handled: handledHere()
+    }),
     _addPlaylist: addPlaylist,
     _prefetchAfter: prefetchAfter
   });
@@ -564,6 +622,7 @@
     .gg-dot, .gg-ready { color: var(--muted); }
     .gg-ready { font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .gg-off-note { margin: 0; color: var(--muted); font-size: 13px; }
+    .gg-warn { margin: 6px 0 0; color: var(--primary); font-size: 12.5px; line-height: 1.4; }
 
     .gg-group { padding: 4px 0; border-top: 1px solid var(--border); margin-top: 8px; }
     .gg-group:first-of-type { border-top: 0; }
@@ -637,6 +696,8 @@
         <div class="gg-on-status">
           <div class="gg-status-line"><span class="gg-active">0 downloading</span><span class="gg-dot">·</span><span class="gg-speed">0 KB/s</span></div>
           <div class="gg-ready">0:00 ready ahead</div>
+          <div class="gg-ready gg-counts">0 from memory · 0 loaded normally</div>
+          <p class="gg-warn" hidden></p>
         </div>
         <p class="gg-off-note">Speed-up is off. Videos load the usual way.</p>
       </div>
@@ -710,6 +771,15 @@
     ui.root.querySelector('.gg-active').textContent = `${st.active} downloading`;
     ui.root.querySelector('.gg-speed').textContent = speedText(st.bytesPerSecond);
     ui.root.querySelector('.gg-ready').textContent = `${clockText(st.readyAhead)} ready ahead`;
+    ui.root.querySelector('.gg-counts').textContent = `${st.served} from memory · ${st.fallback} loaded normally`;
+    const warn = ui.root.querySelector('.gg-warn');
+    const text = st.pausedFor > 0
+      ? `The server asked to slow down: paused for ${Math.ceil(st.pausedFor)} s, then ${st.limit} at once.`
+      : !st.handled
+        ? "This video isn't one the speed-up can handle (its player or server is different), so it loads the usual way."
+        : '';
+    warn.textContent = text;
+    warn.hidden = !text;
   }
 
   function openPanel() {
