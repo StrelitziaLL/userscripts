@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili: follow Chrome dark mode
 // @namespace    bilibili-follow-dark-mode
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
 // @description  Turns on Bilibili's own dark mode when Chrome is dark, and light mode when Chrome is light.
@@ -10,6 +10,10 @@
 // @noframes
 // @grant        none
 // ==/UserScript==
+
+/* 1.2: when Chrome switches between light and dark, a tab where a video is playing
+   (or a tab in the background) no longer reloads straight away. It switches once the
+   video is paused or over, or when you come back to the tab. */
 
 (function () {
   'use strict';
@@ -42,12 +46,40 @@
     }
   }
 
+  // A video that is playing right now (so a reload would interrupt it).
+  function videoPlaying() {
+    return Array.from(document.querySelectorAll('video'))
+      .some((v) => !v.paused && !v.ended && v.readyState > 2);
+  }
+
+  // Chrome switched while this tab was hidden or a video was playing: wait until
+  // the tab is in front again with no video playing, then switch.
+  let waiting = false;
+  function syncWhenFree() {
+    if (document.visibilityState !== 'visible' || videoPlaying()) {
+      if (!waiting) {
+        waiting = true;
+        document.addEventListener('visibilitychange', syncWhenFree);
+        // pause and ended don't bubble, so listen in the capture phase
+        document.addEventListener('pause', syncWhenFree, true);
+        document.addEventListener('ended', syncWhenFree, true);
+      }
+      return;
+    }
+    if (waiting) {
+      waiting = false;
+      document.removeEventListener('visibilitychange', syncWhenFree);
+      document.removeEventListener('pause', syncWhenFree, true);
+      document.removeEventListener('ended', syncWhenFree, true);
+    }
+    sessionStorage.removeItem(FLAG);
+    sync();
+  }
+
   // Check when the page opens...
   sync();
 
-  // ...and again whenever Chrome switches between light and dark.
-  media.addEventListener('change', function () {
-    sessionStorage.removeItem(FLAG);
-    sync();
-  });
+  // ...and again whenever Chrome switches between light and dark, without
+  // reloading a tab in the middle of a video.
+  media.addEventListener('change', syncWhenFree);
 })();
