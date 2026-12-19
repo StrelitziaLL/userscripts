@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NYU Brightspace Dark Mode
 // @namespace    linze.brightspace-dark
-// @version      1.8
+// @version      1.9
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js
 // @description  Dark mode for NYU Brightspace (every page, including course content, quizzes and the menus and cards drawn as web components). Follows Chrome's Light/Dark setting.
@@ -22,7 +22,9 @@
 // @connect      d2l.my.site.com
 // ==/UserScript==
 
-/* 1.8: the Add a File dialog (My Computer, My Locker, Group Locker, Google Drive)
+/* 1.9: drawings that leave the page are no longer watched for size changes, so a
+   long session doesn't keep every picture it ever showed in memory.
+   1.8: the Add a File dialog (My Computer, My Locker, Group Locker, Google Drive)
    shows its labels and icons in light grey (they were dark grey, nearly invisible).
    1.7: big pictures are dim from the moment they appear on a new page or sub-page (they
    used to show bright for a couple of seconds first). Small icons are never dimmed.
@@ -286,8 +288,10 @@ img, video {
   }
 
   // Runs after layout, before paint: mark the small drawings to stay as they are.
+  // A drawing taken off the page is let go (it is checked again if it comes back).
   const sizer = new ResizeObserver(entries => {
     for (const { target: el, borderBoxSize: [box] } of entries) {
+      if (!el.isConnected) { sizer.unobserve(el); sized.delete(el); continue; }
       const small = box.inlineSize < MIN_WIDTH || box.blockSize < MIN_HEIGHT;
       if (small !== el.hasAttribute('data-bdm-keep')) el.toggleAttribute('data-bdm-keep', small);
     }
