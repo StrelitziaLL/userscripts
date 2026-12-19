@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Bilibili: open in same tab
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js
 // @description  Bilibili links and pop-ups open in the current tab instead of a new one. Ctrl/Cmd/Shift/Alt-click and middle-click still open a new tab. Links to other sites, downloads and login/share pop-ups are left alone.
@@ -10,7 +10,11 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.1 changes:
+/* 1.3: links in the comment section (user names, @mentions, video links) open in
+   the current tab too. The comments are drawn inside their own components, where
+   the old check couldn't see the link that was clicked.
+
+   1.1 changes:
    - Only Bilibili pages are kept in the same tab. Links to other sites, and
      pop-ups such as login, QR-code and share windows, behave normally again,
      so you no longer lose the video you were on.
@@ -35,7 +39,9 @@
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab on purpose
-    const a = e.target && e.target.closest && e.target.closest('a[href]');
+    // The comment section draws its links inside components (shadow DOM), where
+    // e.target is only the component itself, so look along the whole click path.
+    const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.hasAttribute('href'));
     if (!a || a.target !== '_blank' || a.hasAttribute('download')) return;
     if (!isBilibili(a.href)) return;                                // other sites: leave alone
     a.target = '_self';
