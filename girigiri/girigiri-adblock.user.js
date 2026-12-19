@@ -1,16 +1,24 @@
 // ==UserScript==
 // @name         GiriGiri (Ad & Popup Blocker)
 // @namespace    linze.userscripts
-// @version      1.4
+// @version      1.5
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
-// @description  Blocks the pop-under / redirect ads on ani.girigirilove.com: empties the ad config file, refuses any script or iframe from outside the site, and stops pop-up windows and click hijacks.
+// @description  Blocks the pop-under / redirect ads on ani.girigirilove.com: empties the ad config file, refuses any script, iframe or request to outside sites, stops pop-up windows, and cancels jumps to outside sites that you didn't click yourself.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
-/* 1.3 changes:
+/* 1.5 changes:
+   - Redirect ads are stopped: if a script tries to send this tab to an outside
+     site (one you didn't click a link to), the jump is cancelled.
+   - An iframe already on the page can no longer be pointed at an ad
+     (setAttribute('src', ...) is checked too, and changed addresses are re-checked).
+   - Background requests (XMLHttpRequest) to outside sites are refused, like fetch.
+   - One page watcher instead of two.
+
+   1.3 changes:
    - Also hides the "返回舊版" (old site) and "聯盟" (forum) links in the
      header. The site lists them with its sponsored links.
 
@@ -87,9 +95,13 @@
   const XHR = window.XMLHttpRequest.prototype;
   const realOpen = XHR.open;
   XHR.open = function (method, url) {
-    if (AD_CONFIG.test(String(url))) {
+    const u = String(url);
+    if (AD_CONFIG.test(u)) {
       note('ad-config(xhr)', url);
       arguments[1] = 'data:application/json,' + encodeURIComponent(EMPTY_CONFIG);
+    } else if (!isAllowed(u) && !/\/cdn-cgi\/trace/i.test(u)) {
+      note('xhr', url);
+      arguments[1] = 'data:text/plain,';   // answer with nothing instead
     }
     return realOpen.apply(this, arguments);
   };
@@ -141,20 +153,6 @@
     });
   });
 
-  // safety net: remove anything that slipped in (e.g. via innerHTML)
-  new MutationObserver((muts) => {
-    for (const m of muts) {
-      for (const n of m.addedNodes) {
-        if (badElement(n)) { note('removed ' + n.tagName.toLowerCase(), n.src); n.remove(); }
-        else if (n.querySelectorAll) {
-          n.querySelectorAll('script[src],iframe[src]').forEach((c) => {
-            if (badElement(c)) { note('removed ' + c.tagName.toLowerCase(), c.src); c.remove(); }
-          });
-        }
-      }
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
-
   // ---------------------------------------------------------------
   // 3. Hide the site's own banner ads and sponsored menu links
   //    (the home-page slideshow also lives in /upload/banner/, so
@@ -197,10 +195,15 @@
   });
   const realSetAttr = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
-    if (this.tagName === 'IMG' || this.tagName === 'SOURCE') {
+    const tag = this.tagName;
+    if (tag === 'IMG' || tag === 'SOURCE') {
       const n = String(name).toLowerCase();
       if (n === 'src') value = fixImgUrl(String(value));
       else if (n === 'srcset') value = fixSrcset(String(value));
+    } else if ((tag === 'SCRIPT' || tag === 'IFRAME') && String(name).toLowerCase() === 'src' &&
+               !isAllowed(String(value))) {
+      note(tag.toLowerCase() + '.setAttribute', value);
+      return;
     }
     return realSetAttr.call(this, name, value);
   };
@@ -212,13 +215,28 @@
     const ss = img.getAttribute('srcset');
     if (ss && /jpg\.girigirilove\.net/i.test(ss)) realSetAttr.call(img, 'srcset', fixSrcset(ss));
   };
+  // One watcher for the whole page: removes outside scripts and iframes that
+  // slipped in (e.g. via innerHTML, or an address changed later) and fixes covers.
+  const removeBad = (el) => {
+    if (badElement(el)) { note('removed ' + el.tagName.toLowerCase(), el.src); el.remove(); return true; }
+    return false;
+  };
+  const checkAdded = (n) => {
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'IMG') { fixImgEl(n); return; }
+    if (removeBad(n)) return;
+    if (n.firstElementChild) {
+      n.querySelectorAll('script[src],iframe[src]').forEach(removeBad);
+      n.querySelectorAll('img').forEach(fixImgEl);
+    }
+  };
   new MutationObserver((muts) => {
     for (const m of muts) {
-      if (m.type === 'attributes' && m.target.tagName === 'IMG') fixImgEl(m.target);
-      else m.addedNodes.forEach((n) => {
-        if (n.tagName === 'IMG') fixImgEl(n);
-        else if (n.querySelectorAll) n.querySelectorAll('img').forEach(fixImgEl);
-      });
+      if (m.type === 'attributes') {
+        const t = m.target;
+        if (t.tagName === 'IMG') fixImgEl(t);
+        else removeBad(t);
+      } else m.addedNodes.forEach(checkAdded);
     }
   }).observe(document.documentElement, {
     childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset']
@@ -246,6 +264,22 @@
     note('popup', url);
     return null;
   };
+
+  // ---------------------------------------------------------------
+  // 6. Stop redirect ads: cancel jumps to an outside site that you
+  //    didn't start yourself (by clicking a link or using the address bar)
+  // ---------------------------------------------------------------
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', (e) => {
+      try {
+        if (e.userInitiated || !e.cancelable || e.navigationType === 'traverse') return;
+        const url = e.destination.url;
+        if (isAllowed(url)) return;
+        e.preventDefault();
+        note('redirect', url);
+      } catch (err) { /* leave it alone */ }
+    });
+  }
 
   log('loaded');
 })();
