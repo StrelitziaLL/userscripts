@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HLTV (Ad Remover)
 // @namespace    linze.userscripts
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots, and stretches the page to the full window width. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
@@ -11,7 +11,11 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.1 changes:
+/* 1.2 changes:
+   - Hides the "HLTV merchandise" / "Download the HLTV app" promo box at the
+     top of the footer. The footer links below it stay.
+
+   1.1 changes:
    - The page now stretches to the full width of the window instead of
      staying 1000px wide with empty dark bands at the sides. The middle
      column (news, match page, forum) takes the extra room; the side columns
@@ -75,7 +79,11 @@
     .world-ranking-banner,
     .gen-firstcol-box,
     .matchesTallWidget-reset,
-    csmoney-skins-widget {
+    csmoney-skins-widget,
+    /* merch shop and app-store promo box at the top of the footer */
+    .footer .footer-content,
+    .footer-shop,
+    .footer-app {
       display: none !important;
     }
 
