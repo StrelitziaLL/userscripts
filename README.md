@@ -32,6 +32,12 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 | GiriGiri (Open in Same Tab) | GiriGiri links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js) |
 | GiriGiri (Faster Video Loading) | Videos on ani.girigirilove.com buffer faster: downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js) |
 
+## HLTV (`hltv/`)
+
+| Script | What it does | Install |
+|---|---|---|
+| HLTV (Ad Remover) | Removes the ads on hltv.org (banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos, sponsor slots) by hiding them only, so matches, the live scorebot, news, forums, stats, login and comments keep working | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js) |
+
 ## Releasing a change
 
 1. Edit the `.user.js` file in its site folder.
