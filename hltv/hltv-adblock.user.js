@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HLTV (Ad Remover)
 // @namespace    linze.userscripts
-// @version      1.3
+// @version      1.4
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots, and stretches the page to the full window width. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
@@ -11,16 +11,33 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.3 changes:
+/* 1.4 changes:
+   - Fixed: 1.3's photo limit broke pictures that HLTV shrinks to fit a box
+     (the vote cards and "Read more" pictures in news articles, the skins
+     on player pages, the Top 20 predictions page, results logos). That
+     limit is gone; only the front-page photo and Top 20 banner are capped,
+     which is where the blur was.
+   - Pictures stay sharp on big screens. HLTV's pictures are small files
+     (map strips 582px, line-up photos 200px, the front-page photo 500px),
+     so on a wide window the middle column now stops at CONTENT_MAX_WIDTH
+     (1000px), where they are drawn at about their real size. The right-hand
+     columns (match lists, forum activity) take the rest of the width.
+   - On screens wider than about 1900px the page now sits centred with
+     narrow dark margins, so pictures aren't blown up.
+   - The front-page photo and Top 20 banner stop at PHOTO_MAX_WIDTH, now
+     625px (the photo was drawn 1.6 times its size at 800px).
+   - Event page banners no longer leave an empty band beside them on wide
+     windows: they stop at their real width (1276px) and sit centred.
+   - Hides the sponsor banner on the /media page.
+   - Hides the "Trusted HLTV Partner" skin-shop banner above the skins in
+     the inventory box on player pages. The skins and their price links stay.
+
+   1.3 changes:
    - Big pictures stay sharp on large screens. HLTV only ships its photos
      in small sizes (the front-page news photo is 500px wide), so stretching
      them across a wide window made them blurry. Now:
        - the front-page news photo and the Top 20 banner stop growing at
          PHOTO_MAX_WIDTH (800px) and sit centred in the middle column;
-       - any other photo in the middle column (news articles, match pages)
-         is never drawn more than 2 times its real size (HLTV's own page
-         does about that on a Retina screen); player photos in match
-         line-ups are left alone, since they fill fixed-size cards;
        - on wide windows (1400px and up) the side columns grow a little too,
          so the middle column doesn't get so wide in the first place.
    - Fixed: the check that skips Cloudflare's "Just a moment..." page could
@@ -54,8 +71,8 @@
   const HIDE_BETTING_MENU = false; // true = also hide the "Betting" menu in the top bar
   const FULL_WIDTH = true;      // false = keep HLTV's fixed 1000px page width
   const MAX_PAGE_WIDTH = 0;     // 0 = no limit; e.g. 1600 = stop stretching at 1600px
-  const PHOTO_MAX_WIDTH = 800;  // widest the front-page news photo and Top 20 banner get
-  const PHOTO_MAX_ZOOM = 2;     // other photos: never drawn bigger than this times their real size
+  const CONTENT_MAX_WIDTH = 1000; // widest the middle column gets; side columns take the rest
+  const PHOTO_MAX_WIDTH = 625;  // widest the front-page news photo and Top 20 banner get
 
   const HIDDEN = 'lz-hltv-ad-hidden';
 
@@ -100,7 +117,11 @@
     /* merch shop and app-store promo box at the top of the footer */
     .footer .footer-content,
     .footer-shop,
-    .footer-app {
+    .footer-app,
+    /* sponsor banner on the /media page */
+    .media-page .media-ad,
+    /* "Trusted HLTV Partner" skin-shop banner in the player inventory box */
+    a.skins-partner-wrapper {
       display: none !important;
     }
 
@@ -137,21 +158,64 @@
       margin-right: auto !important;
     }
 
-    /* wide windows: give the side columns some of the extra room */
+    /* event page banner: its picture is 1276px wide, so the banner stops
+       there and sits centred; its height follows its own width */
+    .event-hub > .event-hub-top {
+      max-width: 1276px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      height: auto !important;
+      aspect-ratio: 100 / 21.45;
+    }
+
+    /* wide windows: the middle column grows up to CONTENT_MAX_WIDTH (so
+       HLTV's small pictures aren't blown up); the right-hand columns, which
+       are mostly text, take the rest of the width, up to a page width of
+       1900px (four columns) or 1700px (three); past that the page sits
+       centred */
     @media (min-width: 1400px) {
       .cols1111 .colCon,
       .colsCustom1111 .colCon {
-        grid-template-columns: clamp(160px, 10vw, 240px) minmax(0, 1fr)
-          clamp(145px, 12vw, 300px) clamp(145px, 12vw, 300px) !important;
+        grid-template-columns: clamp(160px, 10vw, 240px)
+          minmax(0, ${CONTENT_MAX_WIDTH}px) minmax(145px, 1fr) minmax(145px, 1fr) !important;
+        max-width: 1900px !important;
+        margin-left: auto !important;
+        margin-right: auto !important;
       }
       .cols1101 .colCon,
       .colsCustom1101 .colCon {
-        grid-template-columns: clamp(160px, 10vw, 240px) minmax(0, 1fr)
-          clamp(145px, 12vw, 300px) !important;
+        grid-template-columns: clamp(160px, 10vw, 240px)
+          minmax(0, ${CONTENT_MAX_WIDTH}px) minmax(145px, 1fr) !important;
+        max-width: 1700px !important;
+        margin-left: auto !important;
+        margin-right: auto !important;
       }
-      .cols0101 .colCon {
-        grid-template-columns: minmax(0, 1fr) clamp(145px, 12vw, 300px) !important;
-      }
+    }
+
+    /* pages with no left column (match list, Top 20, live, media, fantasy):
+       the same limit at every width, centred */
+    .cols0101 .colCon {
+      grid-template-columns: minmax(0, ${CONTENT_MAX_WIDTH}px) clamp(145px, 12vw, 300px) !important;
+      justify-content: center !important;
+    }
+    .cols0100 .colCon {
+      grid-template-columns: minmax(0, ${CONTENT_MAX_WIDTH}px) !important;
+      justify-content: center !important;
+    }
+
+    /* Top 20 page: four award cards a row once there is room, so their
+       243px pictures aren't stretched */
+    .index-top-20-overview {
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) !important;
+    }
+
+    /* live match: the map picture behind the scoreboard is 594px wide */
+    .match-page .scorebot {
+      max-width: 740px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
     }` : ''}
 
     ${HIDE_BETTING_MENU ? `
@@ -235,42 +299,8 @@
     hide(box);
   }
 
-  /* ---------- Photos: never blow them up past their real size ---------- */
-
-  // Only in full-width mode. Pictures that sit in the page flow get a
-  // max-width of PHOTO_MAX_ZOOM times their real width. Pictures placed on
-  // top of a box (position absolute, like the front-page photo) are left to
-  // the CSS above, because shrinking them alone would leave an empty box.
-  function capPhoto(img) {
-    if (!FULL_WIDTH || img.dataset.lzPhoto) return;
-    img.dataset.lzPhoto = '1';
-    const apply = () => {
-      const natural = img.naturalWidth;
-      if (!natural || natural < 120) return; // icons and logos
-      const cs = getComputedStyle(img);
-      if (cs.position === 'absolute' || cs.position === 'fixed') return;
-      img.style.maxWidth = Math.round(natural * PHOTO_MAX_ZOOM) + 'px';
-      if (cs.display === 'block') {
-        img.style.marginLeft = 'auto';
-        img.style.marginRight = 'auto';
-      }
-    };
-    if (img.complete) apply();
-    else img.addEventListener('load', apply, { once: true });
-  }
-
-  function scanPhotos(root) {
-    if (!FULL_WIDTH) return;
-    const imgs = root.tagName === 'IMG' ? [root] : root.querySelectorAll('img');
-    for (const img of imgs) {
-      // Line-up player photos fill fixed-size cards; capping them leaves a gap
-      if (img.closest('.contentCol') && !img.closest('.lineups')) capPhoto(img);
-    }
-  }
-
   function scan(root) {
     if (!root || root.nodeType !== 1) return;
-    scanPhotos(root);
     if (isSlot(root)) hide(root);
     for (const el of root.querySelectorAll('div, section, aside, a, span, ins')) {
       if (isSlot(el)) hide(el);
