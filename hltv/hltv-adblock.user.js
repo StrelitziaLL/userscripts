@@ -1,17 +1,24 @@
 // ==UserScript==
 // @name         HLTV (Ad Remover)
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
-// @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
+// @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots, and stretches the page to the full window width. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
 // @match        *://hltv.org/*
 // @match        *://*.hltv.org/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
-/* How it finds ads:
+/* 1.1 changes:
+   - The page now stretches to the full width of the window instead of
+     staying 1000px wide with empty dark bands at the sides. The middle
+     column (news, match page, forum) takes the extra room; the side columns
+     keep their size. Set FULL_WIDTH to false to get the old fixed width, or
+     MAX_PAGE_WIDTH to a number (e.g. 1600) to stop it growing past that.
+
+   How it finds ads:
    HLTV renames its ad classes and attributes often (e.g. class "BZ4Bl4KkTN",
    attribute data-zgngwdinlm="TopCenter"), but every ad slot carries a random
    10-letter data attribute whose value is the slot's name ("TopCenter",
@@ -26,6 +33,8 @@
 
   const DEBUG = false;          // true = log each hidden ad slot to the console
   const HIDE_BETTING_MENU = false; // true = also hide the "Betting" menu in the top bar
+  const FULL_WIDTH = true;      // false = keep HLTV's fixed 1000px page width
+  const MAX_PAGE_WIDTH = 0;     // 0 = no limit; e.g. 1600 = stop stretching at 1600px
 
   const HIDDEN = 'lz-hltv-ad-hidden';
 
@@ -79,6 +88,19 @@
     .section-spacer:has(+ #betting.betting-section) {
       display: none !important;
     }
+
+    ${FULL_WIDTH ? `
+    /* full-width page: HLTV caps the page at 1000px and centres it */
+    .bgPadding {
+      max-width: ${MAX_PAGE_WIDTH ? MAX_PAGE_WIDTH + 'px' : 'none'} !important;
+      width: auto !important;
+      ${MAX_PAGE_WIDTH ? 'margin: 0 auto !important;' : 'margin: 0 !important;'}
+    }
+    .widthControl {
+      max-width: none !important;
+      padding-left: 16px !important;
+      padding-right: 16px !important;
+    }` : ''}
 
     ${HIDE_BETTING_MENU ? `
     #navBarContainerFull .nav-link[href^="/betting"],
