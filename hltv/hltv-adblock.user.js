@@ -1,17 +1,32 @@
 // ==UserScript==
 // @name         HLTV (Ad Remover)
 // @namespace    linze.userscripts
-// @version      1.4
+// @version      1.5
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js
-// @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots, and stretches the page to the full window width. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
+// @description  Removes the ads on hltv.org: banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos and sponsor slots, and lays the page out in readable, window-sized columns. Only hides things; the site's own scripts keep running, so matches, the live scorebot, news, forums, rankings, stats, login and comments all work as before.
 // @match        *://hltv.org/*
 // @match        *://*.hltv.org/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
 
-/* 1.4 changes:
+/* 1.5 changes:
+   - New column sizes, made for reading. The left column, the middle column
+     and the right-hand columns now share the width in a fixed ratio
+     (LEFT_SHARE : CONTENT_SHARE : RIGHT_SHARE, about 1.2 : 3.6 : 1.1), so
+     they all grow and shrink together as the window changes, from 975px
+     up, and never get smaller than HLTV's own sizes. Before, the side
+     columns stayed narrow and the middle column took all the extra room.
+   - The middle column now stops at 720px (CONTENT_MAX_WIDTH), where news
+     text runs about 90 characters a line instead of 110 or more. Past
+     that the whole page stops growing and sits centred, so the side
+     columns stay next to what you're reading.
+   - The match list page (/matches) follows the same ratio. Pages with only
+     a middle column (live, media, fantasy, Top 20) stop at 1000px
+     (ONE_COLUMN_MAX_WIDTH), as before.
+
+   1.4 changes:
    - Fixed: 1.3's photo limit broke pictures that HLTV shrinks to fit a box
      (the vote cards and "Read more" pictures in news articles, the skins
      on player pages, the Top 20 predictions page, results logos). That
@@ -71,10 +86,35 @@
   const HIDE_BETTING_MENU = false; // true = also hide the "Betting" menu in the top bar
   const FULL_WIDTH = true;      // false = keep HLTV's fixed 1000px page width
   const MAX_PAGE_WIDTH = 0;     // 0 = no limit; e.g. 1600 = stop stretching at 1600px
-  const CONTENT_MAX_WIDTH = 1000; // widest the middle column gets; side columns take the rest
+  // Column sizes. The columns share the width in this ratio
+  // (left : middle : each right column) and grow and shrink together with
+  // the window, until the middle column reaches CONTENT_MAX_WIDTH; past that
+  // the whole page stops growing and sits centred.
+  const LEFT_SHARE = 1.2;
+  const CONTENT_SHARE = 3.6;
+  const RIGHT_SHARE = 1.1;
+  const CONTENT_MAX_WIDTH = 720;  // widest the middle column gets: news text then runs about 90 characters a line
+  const ONE_COLUMN_MAX_WIDTH = 1000; // pages with only a middle column (live, media, fantasy, Top 20)
   const PHOTO_MAX_WIDTH = 625;  // widest the front-page news photo and Top 20 banner get
 
   const HIDDEN = 'lz-hltv-ad-hidden';
+
+  // Grid columns for one of HLTV's layouts, e.g. ['left', 'content', 'right',
+  // 'right']. Each column is a share of the width (fr) with HLTV's own sizes
+  // as the smallest it gets; the page stops growing once the middle column
+  // is CONTENT_MAX_WIDTH wide.
+  const GAP = 16; // HLTV's gap between columns
+  const SHARES = { left: LEFT_SHARE, content: CONTENT_SHARE, right: RIGHT_SHARE };
+  const MIN = { left: 160, content: 0, right: 145 };
+  function columns(cols) {
+    const unit = CONTENT_MAX_WIDTH / CONTENT_SHARE;
+    const max = cols.reduce((sum, c) => sum + SHARES[c] * unit, 0) + GAP * (cols.length - 1);
+    return `
+      grid-template-columns: ${cols.map((c) => `minmax(${MIN[c]}px, ${SHARES[c]}fr)`).join(' ')} !important;
+      max-width: ${Math.round(max)}px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;`;
+  }
 
   /* ---------- 1. Stylesheet (applies before the page draws) ---------- */
 
@@ -170,39 +210,26 @@
       aspect-ratio: 100 / 21.45;
     }
 
-    /* wide windows: the middle column grows up to CONTENT_MAX_WIDTH (so
-       HLTV's small pictures aren't blown up); the right-hand columns, which
-       are mostly text, take the rest of the width, up to a page width of
-       1900px (four columns) or 1700px (three); past that the page sits
-       centred */
-    @media (min-width: 1400px) {
+    /* column widths (975px and up, where HLTV shows its side columns): the
+       columns share the width in a fixed ratio, so they all grow and shrink
+       with the window, never below HLTV's own sizes. Once the middle column
+       reaches CONTENT_MAX_WIDTH the page stops growing and sits centred.
+       Narrower windows keep HLTV's own one- and two-column layouts. */
+    @media (min-width: 975px) {
       .cols1111 .colCon,
-      .colsCustom1111 .colCon {
-        grid-template-columns: clamp(160px, 10vw, 240px)
-          minmax(0, ${CONTENT_MAX_WIDTH}px) minmax(145px, 1fr) minmax(145px, 1fr) !important;
-        max-width: 1900px !important;
-        margin-left: auto !important;
-        margin-right: auto !important;
+      .colsCustom1111 .colCon {${columns(['left', 'content', 'right', 'right'])}
       }
       .cols1101 .colCon,
-      .colsCustom1101 .colCon {
-        grid-template-columns: clamp(160px, 10vw, 240px)
-          minmax(0, ${CONTENT_MAX_WIDTH}px) minmax(145px, 1fr) !important;
-        max-width: 1700px !important;
-        margin-left: auto !important;
-        margin-right: auto !important;
+      .colsCustom1101 .colCon {${columns(['left', 'content', 'right'])}
+      }
+      .cols0101 .colCon {${columns(['content', 'right'])}
       }
     }
-
-    /* pages with no left column (match list, Top 20, live, media, fantasy):
-       the same limit at every width, centred */
-    .cols0101 .colCon {
-      grid-template-columns: minmax(0, ${CONTENT_MAX_WIDTH}px) clamp(145px, 12vw, 300px) !important;
-      justify-content: center !important;
-    }
     .cols0100 .colCon {
-      grid-template-columns: minmax(0, ${CONTENT_MAX_WIDTH}px) !important;
-      justify-content: center !important;
+      grid-template-columns: minmax(0, 1fr) !important;
+      max-width: ${ONE_COLUMN_MAX_WIDTH}px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
     }
 
     /* Top 20 page: four award cards a row once there is room, so their
