@@ -38,6 +38,7 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 | Script | What it does | Install |
 |---|---|---|
 | HLTV (Ad Remover) | Removes the ads on hltv.org (banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos, sponsor slots) by hiding them only, so matches, the live scorebot, news, forums, stats, login and comments keep working. Also stretches the page to the full window width instead of leaving dark bands at the sides | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js) |
+| HLTV (New Look) | A new design for hltv.org: today's matches and results in a strip across the top, big stories next to a clean list of headlines, rankings, events and forum in side panels, larger text and new colours on every page, for both the day and night theme. Works with or without the Ad Remover; the gear in the top bar turns it off | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js) |
 
 ## Releasing a change
 
