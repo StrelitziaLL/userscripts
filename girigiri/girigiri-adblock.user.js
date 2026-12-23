@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Ad & Popup Blocker)
 // @namespace    linze.userscripts
-// @version      1.5
+// @version      1.6
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js
 // @description  Blocks the pop-under / redirect ads on ani.girigirilove.com: empties the ad config file, refuses any script, iframe or request to outside sites, stops pop-up windows, and cancels jumps to outside sites that you didn't click yourself.
@@ -10,7 +10,10 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.5 changes:
+/* 1.6: an outside script or iframe is also refused when it is added inside a larger
+   piece of HTML (before, the script was taken out only after it had started loading).
+
+   1.5 changes:
    - Redirect ads are stopped: if a script tries to send this tab to an outside
      site (one you didn't click a link to), the jump is cancelled.
    - An iframe already on the page can no longer be pointed at an ad
@@ -119,21 +122,31 @@
     return false;
   };
 
+  // Take outside scripts and iframes out of a larger piece before it goes on the page
+  const cleanInside = (node) => {
+    if (!node || !node.firstElementChild) return;
+    node.querySelectorAll('script[src],iframe[src]').forEach((el) => {
+      if (badElement(el)) { note(el.tagName.toLowerCase(), el.src); el.remove(); }
+    });
+  };
+
   // block at insertion time
   ['appendChild', 'insertBefore', 'replaceChild'].forEach((fn) => {
     const real = Node.prototype[fn];
     Node.prototype[fn] = function (node) {
       if (badElement(node)) { note(node.tagName.toLowerCase(), node.src); return node; }
+      cleanInside(node);
       return real.apply(this, arguments);
     };
   });
-  ['append', 'prepend', 'after', 'before'].forEach((fn) => {
-    [Element.prototype, Document.prototype].forEach((proto) => {
+  ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren'].forEach((fn) => {
+    [Element.prototype, Document.prototype, DocumentFragment.prototype].forEach((proto) => {
       const real = proto[fn];
       if (!real) return;
       proto[fn] = function (...nodes) {
         return real.apply(this, nodes.filter((n) => {
           if (badElement(n)) { note(n.tagName.toLowerCase(), n.src); return false; }
+          if (n && n.nodeType) cleanInside(n);
           return true;
         }));
       };
