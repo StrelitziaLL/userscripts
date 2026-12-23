@@ -31,6 +31,7 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 | GiriGiri (Region Check Blocker) | Skips the region redirect on ani.girigirilove.com | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-region-check-blocker.user.js) |
 | GiriGiri (Open in Same Tab) | GiriGiri links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js) |
 | GiriGiri (Faster Video Loading) | Videos on ani.girigirilove.com buffer faster: downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js) |
+| GiriGiri (Skip Openings) | Skips the opening song of each episode. It finds the opening by its sound (the same song in two episodes), so it works wherever the opening is and does nothing when there isn't one. Every skip shows an Undo button; the Violentmonkey menu turns automatic skipping on and off | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js) |
 
 ## HLTV (`hltv/`)
 
