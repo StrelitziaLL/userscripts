@@ -15,6 +15,12 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 |---|---|---|
 | NYU Brightspace Dark Mode | Dark mode for every page of brightspace.nyu.edu, including its menus, cards and course content; follows Chrome's light/dark setting | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/brightspace/brightspace-dark-mode.user.js) |
 
+## NYU Albert (`albert/`)
+
+| Script | What it does | Install |
+|---|---|---|
+| NYU Albert Dark Mode | Dark mode for Albert (sign-in page, student portal, course search and enrollment) and the new class search; follows Chrome's light/dark setting and changes colours only | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/albert/albert-dark-mode.user.js) |
+
 ## Bilibili (`bilibili/`)
 
 | Script | What it does | Install |
