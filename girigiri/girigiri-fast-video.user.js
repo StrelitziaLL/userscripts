@@ -298,7 +298,7 @@
   let lastByte = 0;
   function countBytes(n) {
     const now = Date.now();
-    if (now - lastByte > 2000) pace.since = Math.max(pace.since, now);   // a pause says nothing about speed
+    if (lastByte && now - lastByte > 2000) pace.since = Math.max(pace.since, now);   // a pause says nothing about speed
     lastByte = now;
     pace.bytes += n;
     received.push([now, n]);
