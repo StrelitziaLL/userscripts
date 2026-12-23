@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HLTV (New Look)
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js
 // @description  A new design for hltv.org: today's matches and results in a strip across the top, big stories next to a clean list of headlines, rankings, events and forum in side panels, larger text and calmer colours. The colours and type carry over to every page. Works with or without HLTV (Ad Remover).
@@ -10,6 +10,9 @@
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
+
+/* 1.1: side panel titles that start with CS2, VRS or AI keep their capitals
+   ("CS2 ranking", was "Cs2 ranking"). */
 
 /* How it works:
    - HLTV draws every page from one set of colour variables. Section 1 swaps
@@ -539,8 +542,8 @@
       while (texts.nextNode()) {
         const t = texts.currentNode;
         if (!/[A-Z]{3}/.test(t.data)) continue;
-        t.data = t.data.toLowerCase().replace(/[a-z]/, (c) => c.toUpperCase())
-          .replace(ACRONYMS, (w) => w.toUpperCase()).replace(/^Fpl|^Hltv/, (w) => w.toUpperCase());
+        t.data = t.data.toLowerCase().replace(ACRONYMS, (w) => w.toUpperCase())
+          .replace(/[a-z]/i, (c) => c.toUpperCase());
       }
     }
   }
