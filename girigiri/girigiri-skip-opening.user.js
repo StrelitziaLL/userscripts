@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Skip Openings)
 // @namespace    linze.userscripts
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
 // @description  Skips the opening song of anime episodes on ani.girigirilove.com. It finds the opening by its sound (the same song in two episodes), so it works wherever the opening is in each episode and does nothing when there isn't one. Every skip shows an Undo button.
@@ -12,7 +12,14 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.1 changes:
+/* 1.2 changes:
+   - The video always comes first. The script's own downloads now wait until enough of
+     the episode is buffered, and stop again when it runs low. Before, they started
+     together with the video and made it freeze on slow connections.
+   - When the connection drops while an episode is being checked, the script tries
+     again a little later instead of giving up on that episode until you reload.
+
+   1.1 changes:
    - Works on older shows whose video server sends only part of a requested piece:
      the script now asks for the rest instead of giving up on the episode.
    - Some shows play their opening only in some episodes. When the episode next to
@@ -111,15 +118,36 @@
   // ---------------------------------------------------------------
   let running = 0;
   const queue = [];
+  // How many downloads may run now: none until the video has a few seconds ready, a
+  // couple while it is filling up, all of them once it is well ahead.
+  function allowed() {
+    const v = playerVideo();
+    if (!v) return DOWNLOADS;
+    let ahead = 0;
+    for (let i = 0; i < v.buffered.length; i++) {
+      if (v.buffered.start(i) <= v.currentTime + 0.5) ahead = Math.max(ahead, v.buffered.end(i) - v.currentTime);
+    }
+    const left = v.duration - v.currentTime - 1;
+    // An .mp4 the browser has stopped loading for now also has enough
+    if (ahead >= Math.min(20, left) || (ahead >= 12 && v.networkState === 1)) return DOWNLOADS;
+    return ahead >= 12 ? 2 : 0;
+  }
+  function next() {
+    while (queue.length && (running < allowed() || queue[0].signal.aborted)) { running++; queue.shift().go(); }
+  }
+  W.setInterval(next, 300);
+
   // One request. With a range the server may send less than asked for (see getRange).
   async function get(url, signal, range) {
-    if (running >= DOWNLOADS) await new Promise((go) => queue.push(go));
-    running++;
+    await new Promise((go) => { queue.push({ go, signal }); next(); });
     try {
       for (let attempt = 0; ; attempt++) {
         signal.throwIfAborted();
         try {
-          const res = await W.fetch(url, { signal, priority: 'low', headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {} });
+          const res = await W.fetch(url, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]), priority: 'low',
+            headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}
+          });
           if (!res.ok || (range && res.status !== 206)) throw new Error(`HTTP ${res.status} ${url}`);
           return new Uint8Array(await res.arrayBuffer());
         } catch (e) {
@@ -129,9 +157,11 @@
       }
     } finally {
       running--;
-      if (queue.length) queue.shift()();
+      next();
     }
   }
+  // The connection or the server had a problem, so trying again later can help
+  const passing = (e) => e.name === 'TypeError' || e.name === 'TimeoutError' || /^HTTP (429|5)/.test(e.message);
 
   // Bytes from..to (inclusive). The .mp4 server often stops early, with a normal
   // answer, so keep asking for the rest until everything is there.
@@ -525,7 +555,10 @@
   function episodesOf(id, source) {
     const key = `${id}|${source}`;
     if (!lists.has(key)) {
-      const p = W.fetch(API + id).then((r) => r.json()).then((j) => {
+      const p = W.fetch(API + id).then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} from the episode list`);
+        return r.json();
+      }).then((j) => {
         const info = Array.isArray(j.info) ? j.info[0] : j.info;
         const line = String((info && info.vod_play_url) || '').split('$$$')[source] || '';
         return line.split('#').filter(Boolean).map((x) => x.split('$').pop().trim());
@@ -589,7 +622,7 @@
     const steps = songs ? [[2, 420]]     // the show's song is known and isn't here: only a new song is possible
       : [[1, 240], [1, 420], [4, 240], [4, 420], [2, SEARCH_SECONDS]];
     const readTo = new Map();            // how far each one has been compared; Infinity = no use trying
-    let compared = false;
+    let compared = false, problem = null;
     for (const [howMany, to] of steps) {
       for (const other of near.slice(0, howMany)) {
         if ((readTo.get(other) || 0) >= to) continue;
@@ -598,6 +631,7 @@
         } catch (e) {
           if (signal.aborted) throw e;
           log('could not be compared:', other.url, e.message);
+          if (passing(e)) problem = e;
           readTo.set(other, Infinity);
           continue;
         }
@@ -619,6 +653,7 @@
         }
       }
     }
+    if (problem) throw problem;       // not every episode could be read: check again later
     if (compared) saveEpisode(id, url, { none: Date.now(), songs, by: METHOD });
     return null;
   }
@@ -665,7 +700,10 @@
       // You jumped into the opening before it was known: leave it to you.
       if (hit && ep.lastSeek > hit.start + 2 && ep.lastSeek < hit.end) ep.held = true;
     } catch (e) {
-      if (!ep.stop.signal.aborted) log('could not check this episode:', e);
+      if (ep.stop.signal.aborted) return;
+      log('could not check this episode:', e);
+      ep.tries = (ep.tries || 0) + 1;
+      if (passing(e) && ep.tries <= 5) setTimeout(() => { ep.started = false; }, 15000 * ep.tries);
     }
   }
 
