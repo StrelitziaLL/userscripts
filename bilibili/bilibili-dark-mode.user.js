@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili: follow Chrome dark mode
 // @namespace    bilibili-follow-dark-mode
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js
 // @description  Turns on Bilibili's own dark mode when Chrome is dark, and light mode when Chrome is light.
@@ -11,7 +11,12 @@
 // @grant        none
 // ==/UserScript==
 
-/* 1.2: when Chrome switches between light and dark, a tab where a video is playing
+/* 1.3: with several Bilibili tabs open, every tab switches with Chrome again. The theme
+   is saved in one cookie for all tabs, so once the first tab had switched, the others
+   thought they already had too and stayed in the old theme. Each tab now remembers
+   which theme it was drawn in.
+
+   1.2: when Chrome switches between light and dark, a tab where a video is playing
    (or a tab in the background) no longer reloads straight away. It switches once the
    video is paused or over, or when you come back to the tab. */
 
@@ -27,16 +32,21 @@
     return match ? match[1] : 'light';
   }
 
+  // The theme this tab was drawn in. All tabs share the cookie, so later on it can
+  // already say something else because another tab switched first.
+  const drawn = currentTheme();
+
   function sync() {
     const wanted = media.matches ? 'dark' : 'light';
 
-    if (currentTheme() === wanted) {
+    if (currentTheme() !== wanted) {
+      document.cookie =
+        'theme_style=' + wanted + '; domain=.bilibili.com; path=/; max-age=31536000';
+    }
+    if (drawn === wanted) {
       sessionStorage.removeItem(FLAG);
       return;
     }
-
-    document.cookie =
-      'theme_style=' + wanted + '; domain=.bilibili.com; path=/; max-age=31536000';
 
     // Reload once so Bilibili redraws the page in the new theme.
     // The flag prevents an endless reload loop if Bilibili ever ignores the cookie.
