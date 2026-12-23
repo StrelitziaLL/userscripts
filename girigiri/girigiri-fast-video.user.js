@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Faster Video Loading)
 // @namespace    linze.userscripts
-// @version      1.4
+// @version      1.5
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js
 // @description  Makes videos on ani.girigirilove.com buffer much faster, the same idea as Bilibili Thread Ripper: the player normally downloads one small piece of the video at a time, so this downloads up to 3 minutes ahead with up to 32 downloads at once (splitting big pieces into 1 MB parts) and hands them to the player from memory. A round button on episode pages opens a panel to change all of this live.
@@ -12,7 +12,17 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.4 changes:
+/* 1.5 changes:
+   - No more freezing on slow or medium connections. All the extra downloads used to
+     share the connection with the piece the player was waiting for, so the video
+     stopped while pieces it didn't need yet were coming in. The script now starts
+     with one download, runs more at once only while that makes things faster or
+     enough video is already buffered, and always finishes the nearest piece first.
+   - A download that goes silent (Wi-Fi dropping for a moment) is given up, and a
+     piece the player asks for again gets a new download. Before, the player was
+     handed the same dead download every time and the video never came back.
+
+   1.4 changes:
    - If the video server starts refusing downloads (too many at once, or it is
      having trouble), the script backs off: it pauses its extra downloads for a few
      seconds (longer each time it happens again) and runs fewer at once, then
@@ -189,7 +199,7 @@
   // the connection drops), pause the extra downloads and run fewer at once.
   const health = { fails: [], until: 0, pause: 0, scale: 1, ok: 0 };
   const cooling = () => Date.now() < health.until;
-  const limit = () => Math.max(1, Math.round(settings.connections * health.scale));
+  const limit = () => Math.max(1, Math.min(paced(), Math.round(settings.connections * health.scale)));
   function noteFailure(e) {
     if (!e || e.name === 'AbortError') return;
     const now = Date.now();
@@ -212,30 +222,85 @@
     else health.pause = 0;   // fully recovered: a new back-off starts short again
   }
 
+  // Pace: how many downloads this connection can take. More at once only helps while
+  // the server limits each one; when the connection itself is full, they just slow
+  // down the piece the player needs next. So: double the number while that makes things
+  // faster, and go higher when enough video is ready that nothing can run dry.
+  const pace = { level: 1, speed: 0, before: 0, trying: false, tried: 0, since: 0, bytes: 0, ended: 0 };
+  function paced() {
+    if (!pace.speed) return 1;                      // nothing measured yet
+    // How many can finish before half of the video that is ready has played
+    const info = lastUrl && segInfo.get(lastUrl);
+    const size = Math.min(settings.partBytes, (info && info.list.average) || settings.partBytes);
+    return Math.max(pace.level, Math.floor(readyAhead() / 2 * pace.speed / size));
+  }
+  // A download ended: once enough came in to judge, see if the last step was faster.
+  function measure() {
+    pace.ended++;
+    const now = Date.now(), ms = now - pace.since;
+    if (pace.speed && (ms < 1000 || pace.ended < pace.level)) return;
+    const speed = pace.bytes / Math.max(ms, 1) * 1000;
+    const busy = waiting.length > 0;                // all of `level` was in use
+    if (speed) pace.speed = speed;
+    if (busy && speed > pace.before * 1.5) {
+      pace.before = speed;
+      pace.trying = pace.level < settings.connections;
+      if (pace.trying) pace.level *= 2;
+    } else if (busy && pace.trying) {
+      pace.trying = false;
+      pace.tried = now;
+      pace.level = Math.max(1, pace.level / 2);
+    } else if (busy && now - pace.tried > 15000 && pace.level < settings.connections) {
+      pace.before = speed;                          // the connection may have changed: try again
+      pace.trying = true;
+      pace.level *= 2;
+    }
+    pace.since = now;
+    pace.bytes = pace.ended = 0;
+  }
+
   let active = 0;
-  const waiting = [];
+  const waiting = [];   // { entry, start }
   // Wait for a free connection. A download cancelled while waiting leaves the line.
-  const acquire = (urgent, signal) => new Promise((go, fail) => {
-    if (active < limit()) { active++; go(); return; }
-    const w = {};
+  const acquire = (entry) => new Promise((go, fail) => {
+    const signal = entry.ctrl.signal;
+    const w = { entry };
     const onAbort = () => {
       const k = waiting.indexOf(w);
       if (k >= 0) waiting.splice(k, 1);
       fail(new DOMException('Aborted', 'AbortError'));
     };
-    w.start = () => { signal.removeEventListener('abort', onAbort); active++; go(); };
+    w.start = () => {
+      signal.removeEventListener('abort', onAbort);
+      if (!active++) { pace.since = Date.now(); pace.bytes = pace.ended = 0; }   // don't measure idle time
+      go();
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    if (urgent) waiting.unshift(w); else waiting.push(w);
+    waiting.push(w);
+    pump();
   });
-  // Start waiting downloads while there are free connections (the limit can change any time).
-  const pump = () => { while (waiting.length && active < limit()) waiting.shift().start(); };
-  const release = () => { active = Math.max(0, active - 1); pump(); };
+  // Start waiting downloads while there are free connections (the limit can change any
+  // time): the nearest piece first, and one the player is waiting on without delay.
+  const place = (w) => w.entry.served ? -1 : w.entry.i;
+  function pump() {
+    while (waiting.length) {
+      const next = waiting.reduce((a, b) => place(b) < place(a) ? b : a);
+      if (!next.entry.served && active >= limit()) return;
+      waiting.splice(waiting.indexOf(next), 1);
+      next.start();
+    }
+  }
+  const release = () => { active = Math.max(0, active - 1); measure(); pump(); };
 
   // Download speed: bytes received in the last 2 seconds.
   const SPEED_WINDOW = 2000;
   const received = [];   // [time, bytes]
+  let lastByte = 0;
   function countBytes(n) {
     const now = Date.now();
+    if (now - lastByte > 2000) pace.since = Math.max(pace.since, now);   // a pause says nothing about speed
+    lastByte = now;
+    pace.bytes += n;
     received.push([now, n]);
     while (received.length && received[0][0] < now - SPEED_WINDOW) received.shift();
   }
@@ -246,23 +311,66 @@
     return sum / (SPEED_WINDOW / 1000);
   }
 
+  async function readBody(res, onData) {
+    if (!res.body || !res.body.getReader) {
+      const buf = await res.arrayBuffer();
+      onData(buf.byteLength);
+      return buf;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+      onData(value.length);
+    }
+    const out = new Uint8Array(size);
+    size = 0;
+    for (const c of chunks) { out.set(c, size); size += c.length; }
+    return out.buffer;
+  }
+
   // Download bytes start..end (inclusive) of url. Resolves as soon as the
   // server answers, with { res, body } where body resolves to the bytes.
-  async function request(url, start, end, signal, urgent) {
-    await acquire(urgent, signal);
+  // Give up on a download when nothing comes in for this long: after its data started,
+  // before the server answered while nothing else comes in either, and before the server
+  // answered while other downloads do get data (it may just be sending those first).
+  const SILENT = { started: 8000, all: 15000, queued: 60000 };
+  async function request(url, start, end, entry) {
+    const signal = entry.ctrl.signal;
+    await acquire(entry);
+    const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    signal.addEventListener('abort', onAbort);
+    entry.sent = entry.sent || Date.now();
+    let last = Date.now(), started = false, silent = false;
+    const watch = setInterval(() => {
+      const now = Date.now();
+      if (started ? now - last < SILENT.started
+        : now - Math.max(last, lastByte) < SILENT.all && now - last < SILENT.queued) return;
+      silent = true;
+      stop.abort();
+    }, 1000);
+    const finish = () => { clearInterval(watch); signal.removeEventListener('abort', onAbort); release(); };
+    const reason = (e) => silent ? new Error('no data coming in') : e;
     try {
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
       const res = await nativeFetch(url, {
         headers: { Range: `bytes=${start}-${end}` },
-        signal, credentials: 'same-origin'
+        signal: stop.signal, credentials: 'same-origin'
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const body = res.arrayBuffer().finally(release);
-      body.then((b) => countBytes(b.byteLength), () => {});
+      last = Date.now();
+      const body = readBody(res, (n) => { started = true; last = Date.now(); countBytes(n); })
+        .catch((e) => { throw reason(e); }).finally(finish);
+      body.catch(() => {});
       return { res, body };
     } catch (e) {
-      release();
-      throw e;
+      finish();
+      throw reason(e);
     }
   }
 
@@ -272,10 +380,10 @@
   };
 
   // Download one whole segment, in parallel 1 MB parts if it is big.
-  async function download(entry, url, urgent) {
-    const signal = entry.ctrl.signal;
+  async function download(entry, url) {
     const CHUNK = settings.partBytes;
-    const first = await request(url, 0, CHUNK - 1, signal, urgent);
+    const first = await request(url, 0, CHUNK - 1, entry);
+    entry.replied = true;
     entry.answered();
     if (first.res.status === 200) return first.body;   // server sent the whole file
 
@@ -285,7 +393,7 @@
     const parts = [{ start: 0, end: r0.end, body: first.body }];
     for (let s = r0.end + 1; s < total; s += CHUNK) {
       const e = Math.min(s + CHUNK, total) - 1;
-      parts.push({ start: s, end: e, body: request(url, s, e, signal, urgent).then((r) => {
+      parts.push({ start: s, end: e, body: request(url, s, e, entry).then((r) => {
         const got = parseRange(r.res);
         if (r.res.status !== 206 || !got || got.start !== s || got.end !== e) {
           throw new Error('part came back at the wrong position');
@@ -311,14 +419,26 @@
   // ---------------------------------------------------------------
   const cache = new Map();   // url -> entry
 
-  function getSegment(url, urgent) {
+  // served: the player is waiting on this one
+  function getSegment(url, served) {
     let entry = cache.get(url);
-    if (entry) return entry;
-    entry = { ctrl: new AbortController(), list: segInfo.get(url)?.list };
+    // The player needs it now and the server never answered: don't wait on it, ask again.
+    if (entry && served && !entry.replied && entry.sent && Date.now() - entry.sent > SILENT.started) {
+      drop(url);
+      entry = null;
+    }
+    if (entry) {
+      if (served) { entry.served = true; pump(); }
+      return entry;
+    }
+    const info = segInfo.get(url);
+    entry = { ctrl: new AbortController(), list: info?.list, i: info ? info.i : 0, served };
     entry.headers = new Promise((r) => { entry.answered = r; });
-    entry.promise = download(entry, url, urgent).then((buf) => {
+    entry.promise = download(entry, url).then((buf) => {
       stats.bytes += buf.byteLength;
       entry.done = true;
+      const { list } = entry;
+      if (list) list.average = list.average ? list.average * 0.8 + buf.byteLength * 0.2 : buf.byteLength;
       noteSuccess();
       if (lastUrl && settings.enabled) setTimeout(() => prefetchAfter(lastUrl), 0);   // maybe start the next batch
       log('downloaded', url.split('/').slice(-2).join('/'), (buf.byteLength / 1024 | 0) + ' KB');
@@ -369,6 +489,14 @@
       const stale = entry.list && entry.list !== list && Date.now() - entry.list.used > 30000;
       if ((entry.list === list && !keep.has(u)) || stale || !entry.list) drop(u);
     }
+    pump();   // more may be ready ahead now, which allows more at once
+  }
+
+  // Stop the downloads the player isn't waiting on, so they don't slow down what it
+  // asks for now. Fetching ahead starts again with the next piece it asks for.
+  function stopAhead() {
+    lastUrl = null;
+    for (const [u, entry] of cache) if (!entry.done && !entry.served) drop(u);
   }
 
   // ---------------------------------------------------------------
@@ -387,6 +515,7 @@
       if (String(method).toUpperCase() === 'GET' && sameHost(u)) {
         this.__ggUrl = u;
         if (/\.m3u8(\?|$)/i.test(u)) {
+          if (!playlists.some((p) => p.url === u)) stopAhead();   // another episode is starting
           this.addEventListener('load', () => {
             try {
               if (this.status >= 200 && this.status < 300 &&
@@ -421,7 +550,6 @@
     const xhr = this;
     const args = arguments;
     const entry = getSegment(url, true);
-    entry.served = true;   // the player is waiting on it: never cancel it from the settings
     prefetchAfter(url);
 
     // From here the player reads these values from us instead of the browser.
@@ -447,7 +575,13 @@
 
     let gaveUp = false;
     const unfake = () => { for (const k in fake) delete xhr[k]; delete xhr.abort; };
-    xhr.abort = function () { gaveUp = true; unfake(); };   // the player cancelled this load
+    // The player cancelled this load (you jumped, or it took too long). Let go of an
+    // unfinished download, so asking for the piece again starts a new one.
+    xhr.abort = function () {
+      gaveUp = true;
+      unfake();
+      if (!entry.done && cache.get(url) === entry) drop(url);
+    };
 
     const fire = (type, n) => xhr.dispatchEvent(type === 'readystatechange'
       ? new Event(type)
