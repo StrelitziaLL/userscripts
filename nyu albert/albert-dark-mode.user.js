@@ -2,8 +2,8 @@
 // @name         NYU Albert Dark Mode
 // @namespace    linze.albert-dark
 // @version      1.0
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/albert/albert-dark-mode.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/albert/albert-dark-mode.user.js
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/nyu%20albert/albert-dark-mode.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/nyu%20albert/albert-dark-mode.user.js
 // @description  Dark mode for NYU Albert (the sign-in page, the student portal, the course search, enrollment and other pages it opens, and the new class search it links to). Follows Chrome's Light/Dark setting. Changes colours only.
 // @match        https://albert.nyu.edu/*
 // @match        https://sis.portal.nyu.edu/*
