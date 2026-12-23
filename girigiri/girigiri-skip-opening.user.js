@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Skip Openings)
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
 // @description  Skips the opening song of anime episodes on ani.girigirilove.com. It finds the opening by its sound (the same song in two episodes), so it works wherever the opening is in each episode and does nothing when there isn't one. Every skip shows an Undo button.
@@ -12,12 +12,19 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* How it works
+/* 1.1 changes:
+   - Works on older shows whose video server sends only part of a requested piece:
+     the script now asks for the rest instead of giving up on the episode.
+   - Some shows play their opening only in some episodes. When the episode next to
+     yours doesn't have it, the script now also tries others nearby.
+
+   How it works
    The site doesn't say where openings are, and a fixed "jump 90 seconds" would
    cut story. So the script listens for the song instead:
    - First episode you watch of a show: it downloads the first minutes of this
-     episode and of the one next to it, and looks for a long stretch (55 to 160
-     seconds) that sounds the same in both. That is the opening.
+     episode and of the one next to it (more nearby ones if needed), and looks for
+     a long stretch (55 to 160 seconds) that sounds the same in both. That is the
+     opening.
    - Later episodes: it looks for that saved song in the episode you're watching,
      so nothing extra has to be downloaded from other episodes.
    Only the first 10 minutes (and never more than the first half) are checked, so
@@ -42,6 +49,7 @@
   const LONGEST_EPISODE = 45 * 60; // longer than this is a film: don't look
   const DOWNLOADS = 6;             // at the same time
   const RETRY_AFTER = 3 * 86400e3; // look again after this long when nothing was found
+  const METHOD = 2;                // raised when the search gets better, so "nothing found" is checked again
   const MAX_SHOWS = 60;            // shows remembered
 
   const log = (...a) => { if (store.debug) console.log('%c[SkipOpening]', 'color:#ef4470', ...a); };
@@ -56,7 +64,7 @@
   // ---------------------------------------------------------------
   // 1. What is remembered: the switch, and each show's opening
   // ---------------------------------------------------------------
-  // shows[id] = { used, songs: [text], eps: { [video url]: { start, end } | { none: time }, undone? } }
+  // shows[id] = { used, songs: [text], eps: { [video url]: { start, end } | { none: time, songs, by }, undone? } }
   function load() {
     let s = null;
     try { s = JSON.parse(W.localStorage.getItem(KEY)); } catch (e) { /* none yet */ }
@@ -103,6 +111,7 @@
   // ---------------------------------------------------------------
   let running = 0;
   const queue = [];
+  // One request. With a range the server may send less than asked for (see getRange).
   async function get(url, signal, range) {
     if (running >= DOWNLOADS) await new Promise((go) => queue.push(go));
     running++;
@@ -112,9 +121,7 @@
         try {
           const res = await W.fetch(url, { signal, priority: 'low', headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {} });
           if (!res.ok || (range && res.status !== 206)) throw new Error(`HTTP ${res.status} ${url}`);
-          const bytes = new Uint8Array(await res.arrayBuffer());
-          if (range && bytes.length !== range[1] - range[0] + 1) throw new Error(`cut short ${url}`);
-          return bytes;
+          return new Uint8Array(await res.arrayBuffer());
         } catch (e) {
           if (signal.aborted || attempt >= 1) throw e;
           await sleep(1000);
@@ -124,6 +131,19 @@
       running--;
       if (queue.length) queue.shift()();
     }
+  }
+
+  // Bytes from..to (inclusive). The .mp4 server often stops early, with a normal
+  // answer, so keep asking for the rest until everything is there.
+  async function getRange(url, signal, from, to) {
+    const parts = [];
+    for (let at = from; at <= to;) {
+      const bytes = await get(url, signal, [at, to]);
+      if (!bytes.length || bytes.length > to - at + 1) throw new Error(`wrong amount of data from ${url}`);
+      parts.push(bytes);
+      at += bytes.length;
+    }
+    return parts.length === 1 ? parts[0] : join(parts);
   }
 
   // ---------------------------------------------------------------
@@ -223,11 +243,11 @@
     // Find the index ("moov"), which may be at the end of the file
     let moov = null;
     for (let pos = 0, i = 0; i < 12 && !moov; i++) {
-      const h = await get(url, signal, [pos, pos + 15]);
+      const h = await getRange(url, signal, pos, pos + 15);
       let size = view(h).getUint32(0);
       if (size === 1) size = Number(view(h).getBigUint64(8));
       if (size < 8) break;
-      if (name(h, 4) === 'moov') moov = await get(url, signal, [pos, pos + size - 1]);
+      if (name(h, 4) === 'moov') moov = await getRange(url, signal, pos, pos + size - 1);
       pos += size;
     }
     if (!moov) throw new Error('no index in this mp4');
@@ -302,7 +322,7 @@
         if (to === next) return null;
         const from = offset[next], end = offset[to - 1] + size[to - 1];
         const parts = [];
-        for (let p = from; p < end; p += PART) parts.push(get(url, sig, [p, Math.min(end, p + PART) - 1]));
+        for (let p = from; p < end; p += PART) parts.push(getRange(url, sig, p, Math.min(end, p + PART) - 1));
         const data = join(await Promise.all(parts));
         const frames = [];
         for (let s = next; s < to; s++) {
@@ -522,7 +542,7 @@
     if (!t) t = new Track(url);
     tracks.delete(url);
     tracks.set(url, t);
-    while (tracks.size > 4) tracks.delete(tracks.keys().next().value);
+    while (tracks.size > 8) tracks.delete(tracks.keys().next().value);
     return t;
   }
 
@@ -546,13 +566,14 @@
     const show = store.shows[id];
     const known = show && show.eps[url];
     if (known && known.end) return known;
-    if (known && Date.now() - known.none < RETRY_AFTER) return null;
+    const songs = show ? show.songs.length : 0;
+    if (known && known.by === METHOD && known.songs === songs && Date.now() - known.none < RETRY_AFTER) return null;
 
     const me = trackOf(url);
     await me.open(signal);
     if (!me.duration || me.duration > LONGEST_EPISODE) return null;
 
-    if (show && show.songs.length) {
+    if (songs) {
       for (let to = 60; ; to += 60) {
         await me.extend(to, signal);
         const hit = searchSaved(id, me);
@@ -562,38 +583,43 @@
     }
     if (!learn) return null;
 
-    // Compare with the next episode, then with the previous one
-    let compared = 0;
-    for (const other of [index + 1, index - 1]) {
-      if (!list[other] || list[other] === url) continue;
-      const near = trackOf(list[other]);
-      try {
-        await near.open(signal);
-        for (const to of [240, 420, SEARCH_SECONDS]) {
-          await Promise.all([me.extend(to, signal), near.extend(to, signal)]);
-          const same = await commonStretch(me.marks, me.count, near.marks, near.count);
-          signal.throwIfAborted();
-          const secs = same ? same.length / PER_SECOND : 0;
-          log('compared with episode', other + 1, 'up to', to, 's:', same && { ...span(same.a, same.length), secs });
-          // Still going at the edge of what was read: read on before judging
-          const cut = same && (same.a + same.length > me.count - 3 * PER_SECOND || same.b + same.length > near.count - 3 * PER_SECOND);
-          const last = to >= Math.min(me.limit, near.limit);
-          if (secs >= MIN_OPENING && secs <= MAX_OPENING && (!cut || last)) {
-            saveSong(id, me.marks.slice(same.a, same.a + same.length));
-            const hit = span(same.a, same.length);
-            saveEpisode(id, url, hit);
-            saveEpisode(id, list[other], span(same.b, same.length));
-            return hit;
-          }
-          if (last) break;
+    // Compare with the episodes around this one, nearest first. Most shows match in the
+    // first step; each later step tries more episodes or reads further into them.
+    const near = [1, -1, 2, -2].map((d) => list[index + d]).filter((u) => u && u !== url).map((u) => trackOf(u));
+    const steps = songs ? [[2, 420]]     // the show's song is known and isn't here: only a new song is possible
+      : [[1, 240], [1, 420], [4, 240], [4, 420], [2, SEARCH_SECONDS]];
+    const readTo = new Map();            // how far each one has been compared; Infinity = no use trying
+    let compared = false;
+    for (const [howMany, to] of steps) {
+      for (const other of near.slice(0, howMany)) {
+        if ((readTo.get(other) || 0) >= to) continue;
+        try {
+          await Promise.all([me.extend(to, signal), other.extend(to, signal)]);
+        } catch (e) {
+          if (signal.aborted) throw e;
+          log('could not be compared:', other.url, e.message);
+          readTo.set(other, Infinity);
+          continue;
         }
-        compared++;
-      } catch (e) {
-        if (signal.aborted) throw e;
-        log('episode', other + 1, 'could not be compared:', e.message);
+        const same = await commonStretch(me.marks, me.count, other.marks, other.count);
+        signal.throwIfAborted();
+        compared = true;
+        const secs = same ? same.length / PER_SECOND : 0;
+        log('compared with episode', list.indexOf(other.url) + 1, 'up to', to, 's:', same && { ...span(same.a, same.length), secs });
+        // Still going at the edge of what was read: read on before judging
+        const cut = same && (same.a + same.length > me.count - 3 * PER_SECOND || same.b + same.length > other.count - 3 * PER_SECOND);
+        const last = to >= Math.min(me.limit, other.limit);
+        readTo.set(other, last ? Infinity : to);
+        if (secs >= MIN_OPENING && secs <= MAX_OPENING && (!cut || last)) {
+          saveSong(id, me.marks.slice(same.a, same.a + same.length));
+          const hit = span(same.a, same.length);
+          saveEpisode(id, url, hit);
+          saveEpisode(id, other.url, span(same.b, same.length));
+          return hit;
+        }
       }
     }
-    if (compared) saveEpisode(id, url, { none: Date.now() });
+    if (compared) saveEpisode(id, url, { none: Date.now(), songs, by: METHOD });
     return null;
   }
 
