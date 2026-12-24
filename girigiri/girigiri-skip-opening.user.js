@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         GiriGiri (Skip Openings)
 // @namespace    linze.userscripts
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js
-// @description  Skips the opening song of anime episodes on ani.girigirilove.com. It finds the opening by its sound (the same song in two episodes), so it works wherever the opening is in each episode and does nothing when there isn't one. Every skip shows an Undo button.
+// @description  Skips the opening song of anime episodes on ani.girigirilove.com. It looks up where the opening is (AniSkip) and checks that by its sound, or finds it by its sound alone (the same song in two episodes), and does nothing when there isn't one. Every skip shows an Undo button.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
@@ -12,7 +12,16 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.2 changes:
+/* 1.3 changes:
+   - Opening times are now looked up first, in the public AniSkip list. They are only
+     used after a few seconds of sound prove that the same song plays there in another
+     episode too. That needs about a tenth of the download, so it also works on slow
+     connections, for openings right at the start, and for shows that play their opening
+     only in a few episodes. Without a usable entry the script listens as before.
+     For the lookup, the show's title goes to anilist.co (to get its number in the
+     list) and that number with the episode number to aniskip.com.
+
+   1.2 changes:
    - The video always comes first. The script's own downloads now wait until enough of
      the episode is buffered, and stop again when it runs low. Before, they started
      together with the video and made it freeze on slow connections.
@@ -27,7 +36,8 @@
 
    How it works
    The site doesn't say where openings are, and a fixed "jump 90 seconds" would
-   cut story. So the script listens for the song instead:
+   cut story. So the script looks in the AniSkip list, and when that doesn't help it
+   listens for the song instead:
    - First episode you watch of a show: it downloads the first minutes of this
      episode and of the one next to it (more nearby ones if needed), and looks for
      a long stretch (55 to 160 seconds) that sounds the same in both. That is the
@@ -56,7 +66,7 @@
   const LONGEST_EPISODE = 45 * 60; // longer than this is a film: don't look
   const DOWNLOADS = 6;             // at the same time
   const RETRY_AFTER = 3 * 86400e3; // look again after this long when nothing was found
-  const METHOD = 2;                // raised when the search gets better, so "nothing found" is checked again
+  const METHOD = 3;                // raised when the search gets better, so "nothing found" is checked again
   const MAX_SHOWS = 60;            // shows remembered
 
   const log = (...a) => { if (store.debug) console.log('%c[SkipOpening]', 'color:#ef4470', ...a); };
@@ -262,6 +272,17 @@
         next = to;
         rest = got.rest;
         return got;
+      },
+      // The sound around from..to (seconds), without reading what comes before
+      async window(from, to, sig) {
+        const hit = [];
+        let t = 0, at = 0;
+        for (const s of segs) {
+          if (t + s.dur > from && t < to) { if (!hit.length) at = t; hit.push(s); }
+          t += s.dur;
+        }
+        const files = await Promise.all(hit.map((s) => get(s.url, sig)));
+        return { ...splitAdts(join(files.map(audioFromTs))), at };
       }
     };
   }
@@ -271,9 +292,12 @@
     const view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
     const name = (b, p) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
     // Find the index ("moov"), which may be at the end of the file
-    let moov = null;
+    let moov = null, head = null, headAt = 0;
     for (let pos = 0, i = 0; i < 12 && !moov; i++) {
-      const h = await getRange(url, signal, pos, pos + 15);
+      // The first boxes are small, so one piece usually holds several of their headers
+      if (!head || pos + 16 > headAt + head.length) { head = await get(url, signal, [pos, pos + 255]); headAt = pos; }
+      const h = head.subarray(pos - headAt, pos - headAt + 16);
+      if (h.length < 16) break;
       let size = view(h).getUint32(0);
       if (size === 1) size = Number(view(h).getBigUint64(8));
       if (size < 8) break;
@@ -345,25 +369,36 @@
     }
     const PART = 2097152;
     let next = 0;
+    // AAC frames first..to-1
+    const readFrames = async (first, to, sig) => {
+      const from = offset[first], end = offset[to - 1] + size[to - 1];
+      const parts = [];
+      for (let p = from; p < end; p += PART) parts.push(getRange(url, sig, p, Math.min(end, p + PART) - 1));
+      const data = join(await Promise.all(parts));
+      const frames = [];
+      for (let s = first; s < to; s++) {
+        const len = size[s] + 7, f = new Uint8Array(len), at = offset[s] - from;
+        f.set([0xff, 0xf1, ((Math.min(type, 4) - 1) << 6) | (rateIndex << 2) | (channels >> 2),
+          ((channels & 3) << 6) | (len >> 11), (len >> 3) & 255, ((len & 7) << 5) | 31, 0xfc]);
+        f.set(data.subarray(at, at + size[s]), 7);
+        frames.push(f);
+      }
+      return { frames, rate };
+    };
     return {
       duration,
       async read(seconds, sig) {
-        const to = Math.min(count, next + Math.ceil(seconds * rate / 1024));
-        if (to === next) return null;
-        const from = offset[next], end = offset[to - 1] + size[to - 1];
-        const parts = [];
-        for (let p = from; p < end; p += PART) parts.push(getRange(url, sig, p, Math.min(end, p + PART) - 1));
-        const data = join(await Promise.all(parts));
-        const frames = [];
-        for (let s = next; s < to; s++) {
-          const len = size[s] + 7, f = new Uint8Array(len), at = offset[s] - from;
-          f.set([0xff, 0xf1, ((Math.min(type, 4) - 1) << 6) | (rateIndex << 2) | (channels >> 2),
-            ((channels & 3) << 6) | (len >> 11), (len >> 3) & 255, ((len & 7) << 5) | 31, 0xfc]);
-          f.set(data.subarray(at, at + size[s]), 7);
-          frames.push(f);
-        }
+        const first = next, to = Math.min(count, next + Math.ceil(seconds * rate / 1024));
+        if (to === first) return null;
+        const got = await readFrames(first, to, sig);
         next = to;
-        return { frames, rate };
+        return got;
+      },
+      // The sound around from..to (seconds), without reading what comes before
+      async window(from, to, sig) {
+        const first = Math.max(0, Math.floor(from * rate / 1024)), last = Math.min(count, Math.ceil(to * rate / 1024));
+        if (last <= first) return { frames: [], rate, at: from };
+        return { ...await readFrames(first, last, sig), at: first * 1024 / rate };
       }
     };
   }
@@ -413,6 +448,42 @@
     return loud / SIZE > 1e-7;
   }
 
+  // Decode AAC frames. Some files can't be decoded from just any frame, so when it
+  // refuses, up to `spare` frames at the start are left out.
+  async function decode(frames, spare) {
+    for (let out = 0; ; out++) {
+      try {
+        const ctx = new W.OfflineAudioContext(1, 1, RATE);
+        return { sound: await ctx.decodeAudioData(join(frames.slice(out)).buffer), out };
+      } catch (e) { if (out >= spare) throw e; }
+    }
+  }
+  // One mark: which bands got louder compared with their neighbour, two steps ago and now
+  function mark(now, was) {
+    let word = 0;
+    for (let m = 0; m < 32; m++) if (now[m] - now[m + 1] - (was[m] - was[m + 1]) > 0) word |= 1 << m;
+    return word;
+  }
+
+  // Marks for a few seconds in the middle of an episode, `start` = time of the first one
+  async function listen(track, from, to, signal) {
+    await track.open(signal);
+    const { frames, rate, at } = await track.source.window(from, to, signal);
+    if (!frames.length) throw new Error('no AAC sound found');
+    const { sound, out } = await decode(frames, Math.min(8, frames.length - 1));
+    const pcm = new Float32Array(sound.length);
+    for (let c = 0; c < sound.numberOfChannels; c++) {
+      const ch = sound.getChannelData(c);
+      for (let i = 0; i < pcm.length; i++) pcm[i] += ch[i] / sound.numberOfChannels;
+    }
+    const all = [], marks = [];
+    for (let p = 0; p + SIZE <= pcm.length; p += HOP) {
+      const now = new Float32Array(33), audible = bands(pcm, p, now), n = all.push(now);
+      marks.push(n > 2 && audible ? mark(now, all[n - 3]) : 0);
+    }
+    return { marks, start: at + out * 1024 / rate };
+  }
+
   // One episode's sound, read from the start as far as needed
   class Track {
     constructor(url) {
@@ -453,17 +524,9 @@
       if (!got) { this.ended = true; return; }
       const { frames, rate } = got;
       if (!frames.length) throw new Error('no AAC sound found');
-      // Start a few frames early so the decoder is warmed up. Some files can't be
-      // decoded from just any frame, so try other starting points when it refuses.
-      const run = [...this.tail, ...frames];
-      let lead = this.tail.length, sound = null;
-      for (const last = lead - 8; ; lead--) {
-        try {
-          const ctx = new W.OfflineAudioContext(1, 1, RATE);
-          sound = await ctx.decodeAudioData(join(run.slice(this.tail.length - lead)).buffer);
-          break;
-        } catch (e) { if (lead <= last) throw e; }
-      }
+      // Start a few frames early so the decoder is warmed up
+      const { sound, out } = await decode([...this.tail, ...frames], 8);
+      const lead = this.tail.length - out;
       this.tail = frames.slice(-4);
 
       const perFrame = 1024 / rate * RATE;
@@ -484,8 +547,7 @@
         const audible = bands(pcm, at, now);
         let word = 0;
         if (this.earlier.length === 2 && audible) {
-          const was = this.earlier.shift();
-          for (let m = 0; m < 32; m++) if (now[m] - now[m + 1] - (was[m] - was[m + 1]) > 0) word |= 1 << m;
+          word = mark(now, this.earlier.shift());
         } else if (this.earlier.length === 2) this.earlier.shift();
         this.marks[this.count++] = word;    // 0 = silence
         this.earlier.push(now);
@@ -561,7 +623,14 @@
       }).then((j) => {
         const info = Array.isArray(j.info) ? j.info[0] : j.info;
         const line = String((info && info.vod_play_url) || '').split('$$$')[source] || '';
-        return line.split('#').filter(Boolean).map((x) => x.split('$').pop().trim());
+        const eps = line.split('#').filter(Boolean).map((x) => x.split('$'));
+        const list = eps.map((x) => x[x.length - 1].trim());
+        // "05" or "第5集" is episode 5; other names (specials) have no number
+        list.numbers = eps.map((x) => { const m = x.length > 1 && /^\D*(\d+)\D*$/.exec(x[0]); return m ? +m[1] : 0; });
+        list.title = String((info && info.vod_name) || '').trim();
+        list.other = String((info && info.vod_sub) || '').replace(list.title, '').trim();   // often the Japanese title
+        list.year = parseInt(info && info.vod_year, 10) || 0;
+        return list;
       });
       p.catch(() => lists.delete(key));
       lists.set(key, p);
@@ -592,6 +661,91 @@
     return null;
   }
 
+  // The show's possible numbers on MyAnimeList (which AniSkip uses), likeliest first.
+  // A wrong one does no harm: its times won't pass the sound check.
+  async function malIds(id, list, signal) {
+    const saved = store.shows[id] && store.shows[id].mal;
+    if (saved && (saved.ids.length || Date.now() - saved.at < RETRY_AFTER)) return saved.ids;
+    const titles = [list.title, list.other].filter(Boolean);
+    if (!titles.length) return [];
+    const part = (_, i) => `q${i}: Page(perPage: 4) { media(search: $t${i}, type: ANIME) { idMal seasonYear } }`;
+    const res = await W.fetch('https://graphql.anilist.co', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+      body: JSON.stringify({
+        query: `query(${titles.map((_, i) => `$t${i}: String`).join(', ')}) { ${titles.map(part).join(' ')} }`,
+        variables: Object.fromEntries(titles.map((t, i) => [`t${i}`, t]))
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} from anilist.co`);
+    const data = (await res.json()).data;
+    const found = titles.flatMap((_, i) => data[`q${i}`].media).filter((m) => m.idMal);
+    const off = (m) => (list.year && m.seasonYear ? Math.min(2, Math.abs(m.seasonYear - list.year)) : 1);
+    const ids = [...new Set(found.sort((a, b) => off(a) - off(b)).map((m) => m.idMal))].slice(0, 3);
+    save((s) => { const show = showOf(s, id); show.used = Date.now(); show.mal = { ids, at: Date.now() }; });
+    return ids;
+  }
+
+  const listed = new Map();    // "mal number|episode" -> promise of { start, end } or null
+  function listedOpening(mal, episode) {
+    const key = `${mal}|${episode}`;
+    if (!listed.has(key)) {
+      const p = W.fetch(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types=op&episodeLength=0`, { signal: AbortSignal.timeout(12000) }).then(async (r) => {
+        if (r.status === 404) return null;          // not in the list
+        if (!r.ok) throw new Error(`HTTP ${r.status} from aniskip.com`);
+        const hit = ((await r.json()).results || []).find((x) => x.skipType === 'op');
+        const { startTime: start, endTime: end } = hit ? hit.interval : {};
+        return end - start >= MIN_OPENING && end - start <= MAX_OPENING ? { start, end } : null;
+      });
+      p.catch(() => listed.delete(key));
+      listed.set(key, p);
+    }
+    return listed.get(key);
+  }
+
+  // Does the same song play in both episodes, at both ends of the listed times? Both
+  // ends, because times made for a slightly different video would be off by a bit.
+  const PROBE = 5, SLACK = 2;   // seconds
+  async function sameSong(me, mine, other, theirs, signal) {
+    const check = async (at, theirAt) => {
+      const [a, b] = await Promise.all([
+        listen(me, Math.max(0, at - SLACK), at + PROBE + SLACK, signal), listen(other, theirAt, theirAt + PROBE, signal)]);
+      // Mark i of b belongs next to mark i + shift of a, give or take the allowed difference
+      const middle = (b.start - theirAt - (a.start - at)) * PER_SECOND, slack = SLACK * PER_SECOND;
+      let best = 32;
+      for (let shift = Math.ceil(middle - slack); shift <= middle + slack; shift++) {
+        let bits = 0, n = 0;
+        b.marks.forEach((y, i) => { const x = a.marks[shift + i]; if (x && y) { bits += differentBits(x ^ y); n++; } });
+        if (n >= 3 * PER_SECOND) best = Math.min(best, bits / n);
+      }
+      return best;
+    };
+    const found = await Promise.all([check(mine.start + 3, theirs.start + 3), check(mine.end - 3 - PROBE, theirs.end - 3 - PROBE)]);
+    log('sound check, different bits of 32:', found.map((x) => x.toFixed(1)).join(' and '));
+    return found.every((x) => x < 10);
+  }
+
+  // The opening according to the AniSkip list, or null when it can't be confirmed
+  async function lookUp(id, list, index, me, signal) {
+    if (!list.numbers[index]) return null;
+    const around = [1, -1, 2, -2, 3, -3, 4, -4].map((d) => index + d).filter((i) => list.numbers[i] && list[i] !== me.url);
+    for (const mal of await malIds(id, list, signal)) {
+      const others = around.map((i) => listedOpening(mal, list.numbers[i]).catch(() => null));
+      const mine = await listedOpening(mal, list.numbers[index]);
+      if (!mine) continue;
+      await me.open(signal);
+      if (mine.end > me.duration) continue;
+      let tries = 0;
+      for (let k = 0; k < around.length && tries < 2; k++) {
+        const theirs = await others[k];
+        signal.throwIfAborted();
+        if (!theirs) continue;
+        tries++;
+        if (await sameSong(me, mine, trackOf(list[around[k]]), theirs, signal)) return mine;
+      }
+    }
+    return null;
+  }
+
   // -> { start, end } in seconds, or null when no opening was found
   async function findOpening(id, list, index, signal, learn) {
     const url = list[index];
@@ -603,8 +757,18 @@
     if (known && known.by === METHOD && known.songs === songs && Date.now() - known.none < RETRY_AFTER) return null;
 
     const me = trackOf(url);
+    const looking = lookUp(id, list, index, me, signal);    // starts while the video's index loads
+    looking.catch(() => {});
     await me.open(signal);
     if (!me.duration || me.duration > LONGEST_EPISODE) return null;
+
+    try {
+      const hit = await looking;
+      if (hit) { saveEpisode(id, url, hit); return hit; }
+    } catch (e) {
+      if (signal.aborted) throw e;
+      log('could not look it up:', e.message);
+    }
 
     if (songs) {
       for (let to = 60; ; to += 60) {
@@ -707,11 +871,10 @@
     }
   }
 
-  // Shortly before the end, look for the saved song in the next episode, so it's ready.
+  // Shortly before the end, look up the next episode's opening, so it's ready.
   function prepareNext(ep) {
     ep.prepared = true;
-    const show = store.shows[ep.id];
-    if (!show || !show.songs.length || !ep.list || !ep.list[ep.index + 1]) return;
+    if (!ep.list || !ep.list[ep.index + 1]) return;
     findOpening(ep.id, ep.list, ep.index + 1, ep.stop.signal, false).catch(() => {});
   }
 
