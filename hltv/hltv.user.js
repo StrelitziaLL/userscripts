@@ -1,19 +1,397 @@
 // ==UserScript==
-// @name         HLTV (New Look)
+// @name         HLTV
 // @namespace    linze.userscripts
-// @version      1.1
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js
-// @description  A new design for hltv.org: today's matches and results in a strip across the top, big stories next to a clean list of headlines, rankings, events and forum in side panels, larger text and calmer colours. The colours and type carry over to every page. Works with or without HLTV (Ad Remover).
+// @version      1.0
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv.user.js
+// @description  Everything for hltv.org in one script: removes the ads and betting promos, lays the page out in readable columns, and gives the site a new look. Each part can be switched off in the Violentmonkey menu.
 // @match        *://hltv.org/*
 // @match        *://*.hltv.org/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_registerMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        unsafeWindow
 // ==/UserScript==
 
-/* 1.1: side panel titles that start with CS2, VRS or AI keep their capitals
-   ("CS2 ranking", was "Cs2 ranking"). */
+/* 1.0: the two HLTV scripts in one file:
+     1. adRemover  hides the ads and sets the column widths
+     2. newLook    the new design, which can also be switched in the gear in the top bar */
 
+(function () {
+'use strict';
+
+const LOOK_KEY = 'lz-hltv-look';         // shared with the switch in HLTV's own settings menu
+// ---------------------------------------------------------------
+// The switches in the Violentmonkey menu
+// ---------------------------------------------------------------
+const off = GM_getValue('off', {});      // { name of a part: true } for the parts that are off
+const topFrame = window.top === window.self;
+function addSwitch(on, text, flip) {
+  if (!topFrame) return;
+  GM_registerMenuCommand((on ? '✅ ' : '⬜ ') + text, () => {
+    flip();
+    setTimeout(() => location.reload(), 100);   // the parts start with the page, so load it again
+  });
+}
+function flipPart(name) {
+  const now = GM_getValue('off', {});    // another tab may have changed it since
+  if (off[name]) delete now[name]; else now[name] = true;
+  GM_setValue('off', now);
+}
+
+let lookOff = false;
+try { lookOff = localStorage.getItem(LOOK_KEY) === 'off'; } catch (e) { /* storage blocked */ }
+addSwitch(!off.ads, 'Remove ads', () => flipPart('ads'));
+addSwitch(!lookOff, 'New look', () => localStorage.setItem(LOOK_KEY, lookOff ? 'on' : 'off'));
+
+// ===============================================================
+// 1. Ads and column widths
+// ===============================================================
+/* How it finds ads:
+   HLTV renames its ad classes and attributes often (e.g. class "BZ4Bl4KkTN",
+   attribute data-zgngwdinlm="TopCenter"), but every ad slot carries a random
+   10-letter data attribute whose value is the slot's name ("TopCenter",
+   "FirstColumnTop", "NewsBottom", "DESKTOP_STICKY_FOOTER", ...). The script
+   looks for that pattern instead of fixed names, so it keeps working when the
+   names change. Fixed CSS rules below cover the ad wrappers that have stable
+   names. Nothing is blocked from loading, so the site can't break or show an
+   "ad blocker detected" wall. */
+function adRemover(window) {
+  const DEBUG = false;          // true = log each hidden ad slot to the console
+  const HIDE_BETTING_MENU = false; // true = also hide the "Betting" menu in the top bar
+  const FULL_WIDTH = true;      // false = keep HLTV's fixed 1000px page width
+  const MAX_PAGE_WIDTH = 0;     // 0 = no limit; e.g. 1600 = stop stretching at 1600px
+  // Column sizes. The columns share the width in this ratio
+  // (left : middle : each right column) and grow and shrink together with
+  // the window, until the middle column reaches CONTENT_MAX_WIDTH; past that
+  // the whole page stops growing and sits centred.
+  const LEFT_SHARE = 1.2;
+  const CONTENT_SHARE = 3.6;
+  const RIGHT_SHARE = 1.1;
+  const CONTENT_MAX_WIDTH = 720;  // widest the middle column gets: news text then runs about 90 characters a line
+  const ONE_COLUMN_MAX_WIDTH = 1000; // pages with only a middle column (live, media, fantasy, Top 20)
+  const PHOTO_MAX_WIDTH = 625;  // widest the front-page news photo and Top 20 banner get
+
+  const HIDDEN = 'lz-hltv-ad-hidden';
+
+  // Grid columns for one of HLTV's layouts, e.g. ['left', 'content', 'right',
+  // 'right']. Each column is a share of the width (fr) with HLTV's own sizes
+  // as the smallest it gets; the page stops growing once the middle column
+  // is CONTENT_MAX_WIDTH wide.
+  const GAP = 16; // HLTV's gap between columns
+  const SHARES = { left: LEFT_SHARE, content: CONTENT_SHARE, right: RIGHT_SHARE };
+  const MIN = { left: 160, content: 0, right: 145 };
+  function columns(cols) {
+    const unit = CONTENT_MAX_WIDTH / CONTENT_SHARE;
+    const max = cols.reduce((sum, c) => sum + SHARES[c] * unit, 0) + GAP * (cols.length - 1);
+    return `
+      grid-template-columns: ${cols.map((c) => `minmax(${MIN[c]}px, ${SHARES[c]}fr)`).join(' ')} !important;
+      max-width: ${Math.round(max)}px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;`;
+  }
+
+  /* ---------- 1. Stylesheet (applies before the page draws) ---------- */
+
+  const css = `
+    .${HIDDEN},
+    /* ad slot wrappers */
+    .centered-placement,
+    .centered-placement-bottom-spacing,
+    .placement-placeholder,
+    .forum-bottom-placement,
+    .aditude-placement,
+    [id^="aditude-placement"],
+    [id^="google_ads_iframe"],
+    [id^="div-gpt-ad"],
+    iframe[id^="google_ads"],
+    iframe[src*="doubleclick.net"],
+    iframe[src*="googlesyndication.com"],
+    .desktop-bottom-overlay-placeholder,
+    .insight-sponsor-slot,
+    /* sticky phone-size footer ad (Ogury) */
+    #ogy-ad-slot,
+    [id^="ogy-root-container"],
+    [class*="ogy_ad_slot"],
+    .ogy-footer-ad,
+    iframe[data-ogy-id],
+    /* background skin */
+    .bg-enabler,
+    .bg-enabler-child,
+    .bg-sidebar,
+    /* banners linked through HLTV's ad redirect */
+    a[href^="/out2/"]:has(img),
+    /* betting / odds promos */
+    #betting.betting-section,
+    .teamodds,
+    a[class*="odds"],
+    .world-ranking-banner,
+    .gen-firstcol-box,
+    .matchesTallWidget-reset,
+    csmoney-skins-widget,
+    /* merch shop and app-store promo box at the top of the footer */
+    .footer .footer-content,
+    .footer-shop,
+    .footer-app,
+    /* sponsor banner on the /media page */
+    .media-page .media-ad,
+    /* "Trusted HLTV Partner" skin-shop banner in the player inventory box */
+    a.skins-partner-wrapper {
+      display: none !important;
+    }
+
+    /* the background skin's picture */
+    body { background-image: none !important; cursor: auto !important; }
+
+    /* empty gaps left where an ad used to be */
+    .section-spacer + .section-spacer,
+    .section-spacer:has(+ .${HIDDEN}),
+    .section-spacer:has(+ #betting.betting-section) {
+      display: none !important;
+    }
+
+    ${FULL_WIDTH ? `
+    /* full-width page: HLTV caps the page at 1000px and centres it */
+    .bgPadding {
+      max-width: ${MAX_PAGE_WIDTH ? MAX_PAGE_WIDTH + 'px' : 'none'} !important;
+      width: auto !important;
+      ${MAX_PAGE_WIDTH ? 'margin: 0 auto !important;' : 'margin: 0 !important;'}
+    }
+    .widthControl {
+      max-width: none !important;
+      padding-left: 16px !important;
+      padding-right: 16px !important;
+    }
+
+    /* front-page news photo and Top 20 banner: HLTV's pictures are small,
+       so stop them growing and centre them. The photo's height comes from a
+       percentage padding on its link, which follows .hero-con's width. */
+    .index .hero-con,
+    .index .top20-cta-index {
+      max-width: ${PHOTO_MAX_WIDTH}px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+
+    /* event page banner: its picture is 1276px wide, so the banner stops
+       there and sits centred; its height follows its own width */
+    .event-hub > .event-hub-top {
+      max-width: 1276px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      height: auto !important;
+      aspect-ratio: 100 / 21.45;
+    }
+
+    /* column widths (975px and up, where HLTV shows its side columns): the
+       columns share the width in a fixed ratio, so they all grow and shrink
+       with the window, never below HLTV's own sizes. Once the middle column
+       reaches CONTENT_MAX_WIDTH the page stops growing and sits centred.
+       Narrower windows keep HLTV's own one- and two-column layouts. */
+    @media (min-width: 975px) {
+      .cols1111 .colCon,
+      .colsCustom1111 .colCon {${columns(['left', 'content', 'right', 'right'])}
+      }
+      .cols1101 .colCon,
+      .colsCustom1101 .colCon {${columns(['left', 'content', 'right'])}
+      }
+      .cols0101 .colCon {${columns(['content', 'right'])}
+      }
+    }
+    .cols0100 .colCon {
+      grid-template-columns: minmax(0, 1fr) !important;
+      max-width: ${ONE_COLUMN_MAX_WIDTH}px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+
+    /* Top 20 page: four award cards a row once there is room, so their
+       243px pictures aren't stretched */
+    .index-top-20-overview {
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) !important;
+    }
+
+    /* live match: the map picture behind the scoreboard is 594px wide */
+    .match-page .scorebot {
+      max-width: 740px !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }` : ''}
+
+    ${HIDE_BETTING_MENU ? `
+    #navBarContainerFull .nav-link[href^="/betting"],
+    #navBarContainerFull .nav-link[href^="/betting"] + *,
+    #navBarSmartphone a[href^="/betting"] { display: none !important; }` : ''}
+  `;
+
+  function addStyle() {
+    if (document.getElementById('lz-hltv-noads')) return;
+    const style = document.createElement('style');
+    style.id = 'lz-hltv-noads';
+    style.textContent = css;
+    (document.head || document.documentElement).appendChild(style);
+  }
+  addStyle();
+
+  /* ---------- 2. Find ad slots by their random attribute ---------- */
+
+  // A random 10-letter data attribute, e.g. data-zgngwdinlm
+  const RANDOM_ATTR = /^data-[a-z]{10}$/;
+  // Its value: a slot name like TopCenter, IN_ARTICLE_AD_REPEATING or background
+  const SLOT_NAME = /^(?:[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*|[A-Z][A-Z0-9_]+|background)$/;
+  // Containers that hold real site content and must never be hidden
+  const LAYOUT = /\b(?:colCon|leftCol|rightCol|right2Col|contentCol|widthControl|bgPadding|match-page|index|logoCon|mainContent|results|matches-list|newsitem|forum)\b/;
+
+  function isSlot(el) {
+    if (!el.attributes || el === document.body || el === document.documentElement) return false;
+    for (const a of el.attributes) {
+      if (RANDOM_ATTR.test(a.name) && SLOT_NAME.test(a.value)) {
+        // Safety net: never hide anything that holds a form or the scorebot
+        return !el.querySelector('form, input, textarea, #scoreboardElement');
+      }
+    }
+    return false;
+  }
+
+  function hide(el) {
+    if (el.classList.contains(HIDDEN)) return;
+    el.classList.add(HIDDEN);
+    if (DEBUG) console.log('[HLTV ads] hid', el);
+    // If the slot's wrapper held nothing else, hide the wrapper too, so no
+    // empty box or margin is left behind.
+    let parent = el.parentElement;
+    while (parent && parent !== document.body) {
+      const cls = typeof parent.className === 'string' ? parent.className : '';
+      if (LAYOUT.test(cls) || parent.tagName === 'ASIDE' || parent.id) break;
+      const visibleKids = [...parent.children].filter(
+        (c) => !c.classList.contains(HIDDEN) && getComputedStyle(c).display !== 'none'
+      );
+      if (visibleKids.length || parent.textContent.trim() !== '') break;
+      parent.classList.add(HIDDEN);
+      parent = parent.parentElement;
+    }
+  }
+
+  // Ad frames from ad networks that don't use HLTV's slots (sticky footers,
+  // pop-in video). Their outer box is hidden, as far up as it holds no text.
+  const AD_FRAME = /google_ads|doubleclick|googlesyndication|amazon-adsystem|adnxs|criteo|pubmatic|rubiconproject|taboola|outbrain|teads|(?:^|[-_])ogy[-_]|(?:^|[-_])ads?(?:slot|unit|frame)?(?:[-_]|$)/i;
+
+  function isAdFrame(f) {
+    return AD_FRAME.test(f.id || '') || AD_FRAME.test(f.name || '') ||
+      AD_FRAME.test(f.getAttribute('src') || '');
+  }
+
+  const MEDIA = 'img, video, iframe, canvas';
+
+  function hideFrame(f) {
+    let box = f;
+    for (;;) {
+      const parent = box.parentElement;
+      if (!parent || parent === document.body || parent.textContent.trim() !== '') break;
+      if (LAYOUT.test(typeof parent.className === 'string' ? parent.className : '')) break;
+      // Stop if the wrapper also holds some other picture or player
+      const other = [...parent.children].some(
+        (c) => c !== box && (c.matches(MEDIA) || c.querySelector(MEDIA))
+      );
+      if (other) break;
+      box = parent;
+    }
+    hide(box);
+  }
+
+  function scan(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (isSlot(root)) hide(root);
+    for (const el of root.querySelectorAll('div, section, aside, a, span, ins')) {
+      if (isSlot(el)) hide(el);
+    }
+    const frames = root.tagName === 'IFRAME' ? [root] : root.querySelectorAll('iframe');
+    for (const f of frames) {
+      if (!f.classList.contains(HIDDEN) && isAdFrame(f)) hideFrame(f);
+    }
+  }
+
+  /* ---------- 3. Background skin (clickable page background) ---------- */
+
+  const BG_PROPS = ['background', 'background-image', 'background-color',
+    'background-repeat', 'background-position', 'background-attachment', 'background-size'];
+
+  function cleanBody() {
+    const body = document.body;
+    if (!body) return;
+    // The skin's click-through link
+    if (body.hasAttribute('data-href')) body.removeAttribute('data-href');
+    // The skin's picture is set inline with !important, which a stylesheet
+    // can't override, so take it out of the inline style.
+    const inline = body.getAttribute('style') || '';
+    if (/url\(/i.test(inline)) {
+      for (const p of BG_PROPS) body.style.removeProperty(p);
+    }
+  }
+
+  /* ---------- 4. Pop-ups to ad redirects ---------- */
+
+  // The background skin and some banners open the sponsor through HLTV's
+  // /out2/ redirect in a new window. Only those are stopped; every other
+  // window.open (stream pop-outs, sharing) works as before.
+
+  const realOpen = window.open;
+  window.open = function (url, ...rest) {
+    if (typeof url === 'string' && /\/out2\//.test(url)) {
+      if (DEBUG) console.log('[HLTV ads] blocked pop-up', url);
+      return null;
+    }
+    return realOpen.call(this, url, ...rest);
+  };
+
+  /* ---------- 5. Watch for ads added later ---------- */
+
+  let pending = new Set();
+  let scheduled = false;
+  function flush() {
+    scheduled = false;
+    const nodes = pending;
+    pending = new Set();
+    for (const n of nodes) {
+      if (n.isConnected) scan(n);
+    }
+  }
+
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) if (n.nodeType === 1) pending.add(n);
+    }
+    if (pending.size && !scheduled) {
+      scheduled = true;
+      requestAnimationFrame(flush);
+    }
+  });
+
+  function start() {
+    // Cloudflare's "Just a moment..." check page: leave it alone. (Cloudflare
+    // also sets _cf_chl_opt on normal pages, so check for HLTV's own layout.)
+    if (window._cf_chl_opt && !document.querySelector('.bgPadding')) return;
+    addStyle();
+    cleanBody();
+    scan(document.body);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    // The skin can be put back on <body> after load
+    new MutationObserver(cleanBody).observe(document.body, {
+      attributes: true,
+      attributeFilter: ['style', 'data-href'],
+    });
+  }
+
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+}
+
+// ===============================================================
+// 2. New look
+// ===============================================================
 /* How it works:
    - HLTV draws every page from one set of colour variables. Section 1 swaps
      those for new ones, for both the night and the day theme, so pages this
@@ -25,16 +403,11 @@
    - To switch it off: the gear in the top bar, "New look", Off.
    - Phone-size windows (under 975px) keep HLTV's own layout, in the new
      colours. */
-
-(function () {
-  'use strict';
-
+function newLook(window) {
   const PAGE_WIDTH = 1800;  // widest the page gets
   const PHOTO_WIDTH = 625;  // widest the front-page photo gets (the file is 500px wide)
 
-  const OFF_KEY = 'lz-hltv-look';
-  let off = false;
-  try { off = localStorage.getItem(OFF_KEY) === 'off'; } catch (e) { /* storage blocked */ }
+  const off = lookOff;
 
   /* ---------- 1. Colours ---------- */
 
@@ -174,7 +547,7 @@
   /* ---------- 2. Styles ---------- */
 
   // R is put in front of every rule so it wins over HLTV's own rules and
-  // over the layout rules in HLTV (Ad Remover).
+  // over the layout rules of the ad remover above.
   const R = 'html:root:root';
   const FRONT = `${R} body.cols1111`;
 
@@ -658,7 +1031,7 @@
       option.style.cssText = 'cursor:pointer;padding:3px 8px';
       option.addEventListener('click', () => {
         if ((value === 'off') === off) return;
-        try { localStorage.setItem(OFF_KEY, value); } catch (e) { return; }
+        try { localStorage.setItem(LOOK_KEY, value); } catch (e) { return; }
         location.reload();
       });
       slider.append(option);
@@ -680,10 +1053,16 @@
     }
     // One step failing after an HLTV update shouldn't stop the others
     for (const step of steps) {
-      try { step(); } catch (e) { console.warn('[HLTV New Look]', step.name, e); }
+      try { step(); } catch (e) { console.warn('[HLTV new look]', step.name, e); }
     }
   }
 
   if (document.readyState !== 'loading') start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });
+}
+
+// One part failing shouldn't stop the other
+for (const part of off.ads ? [newLook] : [adRemover, newLook]) {
+  try { part(unsafeWindow); } catch (e) { console.error('[HLTV]', part.name, e); }
+}
 })();

@@ -1,7 +1,10 @@
 # userscripts
 
-My Violentmonkey userscripts, one folder per site. Click a script's **Install** link with
+My Violentmonkey userscripts, one script per site. Click a script's **Install** link with
 Violentmonkey installed and it will offer to install it; after that it updates itself from this repo.
+
+The GiriGiri, Bilibili and HLTV scripts do several things each. Every part has an on/off switch: click
+the Violentmonkey icon while you're on the site.
 
 ## Google (`google/`)
 
@@ -23,29 +26,43 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 
 ## Bilibili (`bilibili/`)
 
-| Script | What it does | Install |
-|---|---|---|
-| Bilibili: follow Chrome dark mode | Switches Bilibili's own dark mode on and off with Chrome | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-dark-mode.user.js) |
-| Bilibili: open in same tab | Bilibili links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-same-tab.user.js) |
-| Bilibili Thread Ripper | Bilibili videos load faster outside China by downloading each piece over several connections at once. English version, based on [Bilibili 线程撕裂者](https://github.com/MrTangLuyao/Bilibili-thread-ripper) by MrTangLuyao (MIT) | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js) |
+[Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js)
+
+| Part | What it does |
+|---|---|
+| Dark mode | Switches Bilibili's own dark mode on and off with Chrome |
+| Same tab | Bilibili links open in the current tab |
+| Thread Ripper | Videos load faster outside China by downloading each piece over several connections at once. English version, based on [Bilibili 线程撕裂者](https://github.com/MrTangLuyao/Bilibili-thread-ripper) by MrTangLuyao (MIT) |
 
 ## GiriGiri (`girigiri/`)
 
-| Script | What it does | Install |
-|---|---|---|
-| GiriGiri (Ad & Popup Blocker) | Blocks pop-unders, redirect ads and outside ad scripts on ani.girigirilove.com | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-adblock.user.js) |
-| GiriGiri (Region Check Blocker) | Skips the region redirect on ani.girigirilove.com | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-region-check-blocker.user.js) |
-| GiriGiri (Open in Same Tab) | GiriGiri links open in the current tab | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-same-tab.user.js) |
-| GiriGiri (Faster Video Loading) | Videos on ani.girigirilove.com buffer faster: downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-fast-video.user.js) |
-| GiriGiri (Skip Openings) | Skips the opening song of each episode. It looks the opening up in the public AniSkip list and confirms it by sound, or finds it by sound alone (the same song in two episodes), and does nothing when there isn't one. For the lookup, the show's title goes to anilist.co and its number and episode to aniskip.com. Every skip shows an Undo button; the Violentmonkey menu turns automatic skipping on and off | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-skip-opening.user.js) |
-| GiriGiri (Watch Offline) | A download button on every episode, plus "Download all". Episodes are saved as .mp4 files in a folder you choose, to watch in any video player with or without internet. In Chinese like the site, and follows its 繁中 / 简中 button. The 已下載 (Downloaded) button at the top of the site shows what is downloading and what is saved. Downloads carry on where they stopped. Files that are not a normal video are refused. Needs Chrome or Edge | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js) |
+[Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js)
+
+Its text is in Chinese like the site, and follows the site's 繁中 / 简中 button.
+
+| Part | What it does |
+|---|---|
+| 封鎖廣告與彈出視窗 (ads) | Blocks pop-unders, redirect ads and outside ad scripts |
+| 略過地區限制 (region) | Skips the region redirect |
+| 在同一個分頁開啟連結 (same tab) | Links open in the current tab |
+| 影片加速 (faster video) | Downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) |
+| 跳過片頭 (skip openings) | Skips the opening song of each episode. It looks the opening up in the public AniSkip list and confirms it by sound, or finds it by sound alone (the same song in two episodes), and does nothing when there isn't one. For the lookup, the show's title goes to anilist.co and its number and episode to aniskip.com. Every skip shows an undo button |
+| 下載劇集 (watch offline) | A download button on every episode, plus "Download all". Episodes are saved as .mp4 files in a folder you choose, to watch in any video player with or without internet. The 已下載 (Downloaded) button at the top of the site shows what is downloading and what is saved. Downloads carry on where they stopped. Files that are not a normal video are refused. Needs Chrome or Edge |
 
 ## HLTV (`hltv/`)
 
-| Script | What it does | Install |
-|---|---|---|
-| HLTV (Ad Remover) | Removes the ads on hltv.org (banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos, sponsor slots) by hiding them only, so matches, the live scorebot, news, forums, stats, login and comments keep working. Also stretches the page to the full window width instead of leaving dark bands at the sides | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-adblock.user.js) |
-| HLTV (New Look) | A new design for hltv.org: today's matches and results in a strip across the top, big stories next to a clean list of headlines, rankings, events and forum in side panels, larger text and new colours on every page, for both the day and night theme. Works with or without the Ad Remover; the gear in the top bar turns it off | [Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv-redesign.user.js) |
+[Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/hltv/hltv.user.js)
+
+| Part | What it does |
+|---|---|
+| Remove ads | Hides the ads on hltv.org (banners, sidebar and in-article ads, the clickable background skin, sticky footer ads, betting/odds promos, sponsor slots), so matches, the live scorebot, news, forums, stats, login and comments keep working. Also lays the page out in readable, window-sized columns |
+| New look | A new design: today's matches and results in a strip across the top, big stories next to a clean list of headlines, rankings, events and forum in side panels, larger text and new colours on every page, for both the day and night theme. The gear in the top bar also turns it off |
+
+## Moving from the separate scripts
+
+GiriGiri, Bilibili and HLTV used to be 11 separate scripts. Install the new one for a site, then remove
+its old ones in Violentmonkey, or everything runs twice. Settings and unfinished downloads carry over.
+The old scripts get no more updates.
 
 ## Releasing a change
 
@@ -53,7 +70,7 @@ Violentmonkey installed and it will offer to install it; after that it updates i
 2. Raise its `@version` (for example 1.2 → 1.3). Without a higher version, Violentmonkey won't update.
 3. Commit and push.
 
-A new script goes in its site's folder (make one for a new site), and its `@updateURL` and
+A new feature goes into its site's script. A script for a new site gets its own folder, and its `@updateURL` and
 `@downloadURL` must include the folder, for example
 `https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/google/google-dark-mode.user.js`.
 Don't move or rename a script once it's installed: Violentmonkey checks the old address and

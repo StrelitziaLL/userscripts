@@ -1,16 +1,19 @@
 // ==UserScript==
-// @name         Bilibili Thread Ripper
-// @version      2026.12.9.2
-// @description  Bilibili videos load faster outside China: downloads each piece of the video over several connections at once.
-// @license      MIT
+// @name         Bilibili
+// @namespace    linze.userscripts
+// @version      1.0
+// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
+// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
 // @homepageURL  https://github.com/StrelitziaLL/userscripts
-// @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js
-// @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili-thread-ripper.user.js
-// @match        https://*.bilibili.com/*
+// @description  Everything for bilibili.com in one script: follows Chrome's dark mode, opens links in the same tab, and loads videos faster outside China (Thread Ripper). Each part can be switched off in the Violentmonkey menu.
+// @license      MIT
+// @match        *://*.bilibili.com/*
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
 // @grant        GM_addElement
 // @grant        unsafeWindow
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM_addValueChangeListener
@@ -18,6 +21,179 @@
 // @inject-into  content
 // ==/UserScript==
 
+/* 1.0: the three Bilibili scripts in one file:
+     1. darkMode   turns Bilibili's own dark mode on and off with Chrome
+     2. sameTab    opens Bilibili links in the tab you're in
+     3. Thread Ripper by MrTangLuyao, loads videos faster (credit and license below)
+   Thread Ripper settings from the separate script carry over the first time you open
+   www.bilibili.com. */
+
+(function () {
+'use strict';
+
+// ---------------------------------------------------------------
+// The switches in the Violentmonkey menu
+// ---------------------------------------------------------------
+const off = GM_getValue('off', {});      // { name of a part: true } for the parts that are off
+const topFrame = window.top === window.self;
+function addSwitch(on, text, flip) {
+  if (!topFrame) return;
+  GM_registerMenuCommand((on ? '✅ ' : '⬜ ') + text, () => {
+    flip();
+    setTimeout(() => location.reload(), 100);   // the parts start with the page, so load it again
+  });
+}
+function flipPart(name) {
+  const now = GM_getValue('off', {});    // another tab may have changed it since
+  if (off[name]) delete now[name]; else now[name] = true;
+  GM_setValue('off', now);
+}
+
+addSwitch(!off.darkMode, 'Dark mode follows Chrome', () => flipPart('darkMode'));
+addSwitch(!off.sameTab, 'Open links in the same tab', () => flipPart('sameTab'));
+addSwitch(!off.threadRipper, 'Faster videos (Thread Ripper)', () => flipPart('threadRipper'));
+
+// ===============================================================
+// 1. Dark mode
+// ===============================================================
+/* Bilibili keeps its theme in one cookie for all tabs, so each tab remembers which theme it
+   was drawn in. A tab where a video is playing, or one in the background, doesn't reload
+   straight away: it switches once the video is paused or over, or when you come back to it. */
+function darkMode() {
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const FLAG = 'biliThemeReloaded';
+
+  // Bilibili remembers its theme in a cookie called theme_style ("dark" or "light").
+  function currentTheme() {
+    const match = document.cookie.match(/(?:^|;\s*)theme_style=([^;]*)/);
+    return match ? match[1] : 'light';
+  }
+
+  // The theme this tab was drawn in. All tabs share the cookie, so later on it can
+  // already say something else because another tab switched first.
+  const drawn = currentTheme();
+
+  function sync() {
+    const wanted = media.matches ? 'dark' : 'light';
+
+    if (currentTheme() !== wanted) {
+      document.cookie =
+        'theme_style=' + wanted + '; domain=.bilibili.com; path=/; max-age=31536000';
+    }
+    if (drawn === wanted) {
+      sessionStorage.removeItem(FLAG);
+      return;
+    }
+
+    // Reload once so Bilibili redraws the page in the new theme.
+    // The flag prevents an endless reload loop if Bilibili ever ignores the cookie.
+    if (!sessionStorage.getItem(FLAG)) {
+      sessionStorage.setItem(FLAG, '1');
+      location.reload();
+    }
+  }
+
+  // A video that is playing right now (so a reload would interrupt it).
+  function videoPlaying() {
+    return Array.from(document.querySelectorAll('video'))
+      .some((v) => !v.paused && !v.ended && v.readyState > 2);
+  }
+
+  // Chrome switched while this tab was hidden or a video was playing: wait until
+  // the tab is in front again with no video playing, then switch.
+  let waiting = false;
+  function syncWhenFree() {
+    if (document.visibilityState !== 'visible' || videoPlaying()) {
+      if (!waiting) {
+        waiting = true;
+        document.addEventListener('visibilitychange', syncWhenFree);
+        // pause and ended don't bubble, so listen in the capture phase
+        document.addEventListener('pause', syncWhenFree, true);
+        document.addEventListener('ended', syncWhenFree, true);
+      }
+      return;
+    }
+    if (waiting) {
+      waiting = false;
+      document.removeEventListener('visibilitychange', syncWhenFree);
+      document.removeEventListener('pause', syncWhenFree, true);
+      document.removeEventListener('ended', syncWhenFree, true);
+    }
+    sessionStorage.removeItem(FLAG);
+    sync();
+  }
+
+  // Check when the page opens...
+  sync();
+
+  // ...and again whenever Chrome switches between light and dark, without
+  // reloading a tab in the middle of a video.
+  media.addEventListener('change', syncWhenFree);
+}
+
+// ===============================================================
+// 2. Same tab
+// ===============================================================
+/* Links to other sites, downloads, and pop-ups such as login, QR-code and share windows are
+   left alone. Ctrl/Cmd/Shift/Alt-click and middle-click still open a new tab.
+   This part has to replace the page's own window.open, so its code is put into the page
+   (it can't use anything from outside the function). */
+function sameTab() {
+  'use strict';
+  const isBilibili = (href) => {
+    try {
+      const u = new URL(href, location.href);
+      return (u.protocol === 'https:' || u.protocol === 'http:') &&
+        /(^|\.)bilibili\.com$/i.test(u.hostname);
+    } catch (e) { return false; }
+  };
+
+  // Pop-ups that only work as a separate small window.
+  const POPUP_PAGES = /passport\.bilibili\.com|\/login|\/share|qrcode/i;
+
+  // 1. Normal links marked to open in a new tab
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab on purpose
+    // The comment section draws its links inside components (shadow DOM), where
+    // e.target is only the component itself, so look along the whole click path.
+    const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.hasAttribute('href'));
+    if (!a || a.target !== '_blank' || a.hasAttribute('download')) return;
+    if (!isBilibili(a.href)) return;                                // other sites: leave alone
+    a.target = '_self';
+  }, true);
+
+  // 2. Links that Bilibili opens with JavaScript
+  const originalOpen = window.open;
+  window.open = function (url, target, features) {
+    const t = String(target || '_blank').toLowerCase();
+    if (url && t === '_blank' && !features && isBilibili(url) && !POPUP_PAGES.test(String(url))) {
+      location.href = new URL(url, location.href).href;
+      return window;
+    }
+    return originalOpen.apply(this, arguments);
+  };
+}
+
+// ---------------------------------------------------------------
+// Start the two parts above (Thread Ripper starts itself)
+// ---------------------------------------------------------------
+function startSmallParts() {
+  if (!off.darkMode) darkMode();
+  if (!off.sameTab) GM_addElement(document.documentElement, 'script', { textContent: `(${sameTab})();` }).remove();
+}
+if (topFrame) {
+  if (document.documentElement) startSmallParts();
+  else new MutationObserver((_, watcher) => {
+    if (!document.documentElement) return;
+    watcher.disconnect();
+    startSmallParts();
+  }).observe(document, { childList: true });
+}
+
+// ===============================================================
+// 3. Thread Ripper
+// ===============================================================
 // Based on Bilibili 线程撕裂者 (Bilibili Thread Ripper) 2026.12.9.1 by MrTangLuyao and the
 // Bilibili-thread-ripper contributors: https://github.com/MrTangLuyao/Bilibili-thread-ripper
 // This version has its text in English and its comments taken out.
@@ -46,7 +222,7 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
-(function () {
+if (!off.threadRipper) (function () {
 "use strict";
 function pageCode() {
 "use strict";
@@ -9345,7 +9521,16 @@ function serveStorage() {
     const stored = await manager.getValue(area);
     return typeof stored === "string" ? stored : "{}";
   };
-  let queue = Promise.resolve();
+  // Settings made while Thread Ripper was a script of its own: it kept a copy of them on the site
+  const carryOver = async () => {
+    if (location.hostname !== "www.bilibili.com" || await manager.getValue("carriedOver")) return;
+    for (const area of ["sync", "local"]) {
+      const copy = localStorage.getItem("BTR_Userscript." + area);
+      if (copy) await manager.setValue(area, copy);
+    }
+    await manager.setValue("carriedOver", true);
+  };
+  let queue = carryOver().catch((error) => console.warn("BTR: old settings", error));
   document.addEventListener("btr-userscript-storage-request", (event) => {
     let request = null;
     try { request = JSON.parse(event.detail); } catch (_error) { return; }
@@ -9409,4 +9594,5 @@ try { topLevelFrame = window.self === window.top; } catch (_error) {}
 if (typeof GM_registerMenuCommand === "function" && topLevelFrame) {
   GM_registerMenuCommand(CHANNEL === "canary" ? "Thread Ripper Canary settings" : "Thread Ripper settings", () => document.dispatchEvent(new CustomEvent("btr-userscript-open-settings")));
 }
+})();
 })();
