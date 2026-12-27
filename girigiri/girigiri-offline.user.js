@@ -4,7 +4,7 @@
 // @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
-// @description  Puts a download button on every episode on ani.girigirilove.com and saves episodes as normal .mp4 files in a folder you choose, and nothing else. A Downloaded button at the top of the site lists them and plays them from the folder. With no internet, open the files from the folder with any video player.
+// @description  Puts a download button on every episode on ani.girigirilove.com and saves episodes as normal .mp4 files in a folder you choose, and nothing else. Watch them with any video player, with or without internet. A Downloaded button at the top of the site shows what is downloading and what is saved.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-end
 // @noframes
@@ -14,7 +14,8 @@
 
 /* 1.1: only the video files go into the folder. The page "Watch offline.html" and the
    cover pictures that 1.0 put there are gone, and are removed if you still have them.
-   The Downloaded list has no covers either.
+   The site's Downloaded list has no covers and no player any more: watch the files in
+   your own video player.
 
    How it works
    - Older shows are one .mp4 per episode, which is downloaded in 2 MB parts. Newer
@@ -878,8 +879,8 @@
   }
 
   // ---------------------------------------------------------------
-  // 6. The list and the player, in the panel on the site
-  //    env: { video(ep), closed(), act: {...} }
+  // 6. The panel on the site: what is downloading and what is saved
+  //    env: { closed(), act: {...} }
   // ---------------------------------------------------------------
   function makeUi(root, env) {
     const CSS = `
@@ -908,13 +909,11 @@
       .err { color:var(--bad); }
       .head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-bottom:12px; }
       .eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; }
-      .ep { position:relative; overflow:hidden; background:var(--bg); padding:6px 10px; min-width:0; text-overflow:ellipsis; }
-      .ep small { color:var(--dim); font-size:11px; margin-left:4px; } .ep.on { background:var(--pink); border-color:var(--pink); color:#fff; } .ep.on small { color:#fff; }
-      .ep i { position:absolute; left:0; bottom:0; height:3px; background:var(--pink); } .ep.on i { background:#fff; }
+      .ep { display:flex; align-items:center; justify-content:center; min-height:36px; min-width:0; padding:6px 10px; font-size:13px; font-weight:500;
+        background:var(--bg); border:1px solid var(--line); border-radius:999px; }
+      .ep small { color:var(--dim); font-size:11px; margin-left:4px; }
       .ep.del { border-color:var(--bad); color:var(--bad); } .src { flex-basis:100%; }
       .empty { text-align:center; padding:56px 20px; } .empty p { max-width:460px; margin:8px auto 0; }
-      video { display:block; width:100%; max-height:calc(100vh - 210px); background:#000; border-radius:20px; outline:none; }
-      .under { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:14px 0; }
       .toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); max-width:min(560px,90vw); background:var(--fg); color:var(--bg); border-radius:16px; padding:10px 18px; z-index:3; }
       @media (max-width:640px) { .in { padding:0 14px 48px; } .top { flex-wrap:wrap; } h1 { font-size:20px; } }`;
     const el = (tag, props, ...kids) => {
@@ -930,30 +929,17 @@
     const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(b ? 1 : 0, Math.round(b / 1e6)) + ' MB';
     const time = (s) => s > 3600 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min' : s > 60 ? Math.round(s / 60) + ' min' : 'under a minute';
     const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-    const KEY = 'ggOffline.watched';
-    const watched = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
-    const keyOf = (e) => e.path.join('/');
-    const remember = (e, at, long) => {
-      const w = watched();
-      w[keyOf(e)] = { at: Math.round(at), long: Math.round(long), t: Date.now() };
-      const keys = Object.keys(w).sort((a, b) => w[b].t - w[a].t);
-      for (const k of keys.slice(500)) delete w[k];
-      try { localStorage.setItem(KEY, JSON.stringify(w)); } catch (x) { /* full or blocked */ }
-    };
-
     const focused = () => root.activeElement || document.activeElement;
-    const onAButton = () => !!focused() && focused().tagName === 'BUTTON';
     const page = el('div', { className: 'gg-page', role: 'dialog', 'aria-label': 'Downloaded episodes', tabIndex: -1 });
     const top = el('div', { className: 'top' });
     const notes = el('div'), work = el('div'), shows = el('div');
     const body = el('div', {}, notes, work, shows);
-    const player = el('div', { hidden: true });
-    page.append(el('div', { className: 'in' }, top, body, player));
+    page.append(el('div', { className: 'in' }, top, body));
     root.append(el('style', { textContent: CSS }), page);
     page.hidden = true;
 
     let data = { eps: [], jobs: [], folder: '', access: 'granted' };
-    let playing = null, removing = null, sure = null, toast = null;
+    let removing = null, sure = null, toast = null;
 
     // A button that must be clicked twice
     const twice = (id, label, ask, go, cls) => el('button', {
@@ -961,17 +947,11 @@
       on: () => { if (sure === id) { sure = null; go(); } else { sure = id; setTimeout(() => { if (sure === id) { sure = null; render(); } }, 4000); } render(); }
     }, sure === id ? ask : label);
 
-    function epButton(e, w, sources) {
-      const seen = w[keyOf(e)];
+    const epPill = (e, sources) => {
       const del = removing === e.vod;
-      const b = el('button', {
-        className: 'ep' + (del ? ' del' : playing && playing.id === e.id ? ' on' : ''),
-        title: del ? `Delete ${e.name} from the folder` : `Play ${e.name} (${size(e.size)})`,
-        on: () => del ? env.act.remove(e.id) : play(e)
-      }, (del ? '✕ ' : '') + e.name, sources ? el('small', {}, e.source) : null);
-      if (seen && seen.long && !del) b.append(el('i', { style: `width:${Math.min(100, seen.at / seen.long * 100)}%` }));
-      return b;
-    }
+      return el(del ? 'button' : 'span', del ? { className: 'ep del', title: `Delete ${e.name} from the folder`, on: () => env.act.remove(e.id) }
+        : { className: 'ep', title: `${e.path.join(' / ')} (${size(e.size)})` }, (del ? '✕ ' : '') + e.name, sources ? el('small', {}, e.source) : null);
+    };
     const inOrder = (vod) => data.eps.filter((e) => e.vod === vod).sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : a.order - b.order);
 
     // What a download is doing right now
@@ -1020,11 +1000,9 @@
 
     function render() {
       if (page.hidden) return;
-      body.hidden = !!playing;
-      if (playing) return;
       const { access } = data;
       const total = data.eps.reduce((n, e) => n + (e.size || 0), 0);
-      part(top, ['list', data.eps.length, total, data.folder, access], () => [
+      part(top, [data.eps.length, total, data.folder, access], () => [
         el('div', { className: 'grow' }, el('h1', {}, 'Downloaded'),
           el('div', { className: 'dim' }, data.eps.length ? `${plural(data.eps.length, 'episode')} · ${size(total)}` : 'Nothing saved yet',
             data.folder ? ` · in the folder "${data.folder}"` : '')),
@@ -1058,8 +1036,7 @@
         if (m.text.textContent !== text) m.text.textContent = text;
         m.fill.style.width = (j.live ? j.live.share * 100 : 0) + '%';
       }
-      const w = watched();
-      part(shows, [access, removing, sure, data.eps, w, !jobs.length], () => {
+      part(shows, [access, removing, sure, data.eps, !jobs.length], () => {
         const newest = {};
         for (const e of data.eps) newest[e.vod] = Math.max(newest[e.vod] || 0, e.savedAt || 0);
         const cards = Object.keys(newest).sort((a, b) => newest[b] - newest[a]).map((vod) => {
@@ -1071,7 +1048,7 @@
               may && on && twice('v' + vod, 'Delete all', `Delete all ${all.length}?`, () => { removing = null; env.act.removeShow(vod); }),
               may && el('button', { className: 'plain', on: () => { removing = on ? null : vod; render(); } }, on ? 'Done' : 'Delete…'),
               el('div', { className: 'dim src' }, `${plural(all.length, 'episode')} · ${size(all.reduce((n, e) => n + (e.size || 0), 0))}`)),
-            el('div', { className: 'eps' }, ...all.map((e) => epButton(e, w, several))));
+            el('div', { className: 'eps' }, ...all.map((e) => epPill(e, several))));
         });
         if (!cards.length && !jobs.length) {
           cards.push(el('div', { className: 'card empty' }, el('h2', {}, 'No episodes yet'),
@@ -1081,70 +1058,13 @@
       });
     }
 
-    // --- The player
-    let stopVideo = () => {};
-    async function play(e) {
-      stopVideo();
-      let src;
-      try { src = await env.video(e); }
-      catch (x) { say(x.name === 'NotFoundError' ? "This file isn't in the folder any more." : `Couldn't open the file: ${x.message}`); return; }
-      if (!src) return;
-      playing = e;
-      const all = inOrder(e.vod).filter((x) => x.source === e.source);
-      const at = all.findIndex((x) => x.id === e.id);
-      const video = el('video', { controls: true, autoplay: true, playsInline: true, src: src.url });
-      const seen = watched()[keyOf(e)];
-      let saved = 0;
-      const keep = () => { if (video.duration) remember(e, video.ended ? 0 : video.currentTime, video.duration); };
-      video.addEventListener('loadedmetadata', () => { if (seen && seen.at > 5 && seen.at < video.duration - 20) video.currentTime = seen.at; });
-      video.addEventListener('timeupdate', () => { if (Date.now() - saved > 5000) { saved = Date.now(); keep(); } });
-      video.addEventListener('pause', keep);
-      video.addEventListener('ended', () => { keep(); if (all[at + 1]) play(all[at + 1]); });
-      video.addEventListener('error', () => { if (video.src) say("This file can't be played. It may have been moved, renamed or deleted."); });
-      const several = new Set(inOrder(e.vod).map((x) => x.source)).size > 1;
-      shown.delete(top);
-      top.replaceChildren(el('button', { on: back }, '← Downloaded'), el('div', { className: 'grow' }, el('h2', {}, `${e.show} · ${e.name}`)),
-        el('button', { on: close }, 'Close'));
-      const w = watched();
-      player.replaceChildren(video,
-        el('div', { className: 'under' },
-          el('button', { disabled: !all[at - 1], hidden: !all[at - 1], on: () => play(all[at - 1]) }, 'Previous'),
-          el('button', { className: 'main', hidden: !all[at + 1], on: () => play(all[at + 1]) }, 'Next episode'),
-          el('span', { className: 'dim' }, 'Space plays and pauses, ← and → jump 5 seconds, F fills the screen')),
-        el('div', { className: 'eps' }, ...inOrder(e.vod).map((x) => epButton(x, w, several))));
-      body.hidden = true; player.hidden = false;
-      page.scrollTop = 0;
-      page.focus({ preventScroll: true });
-      stopVideo = () => {
-        keep(); video.pause(); video.removeAttribute('src'); video.load();
-        if (src.free) src.free();
-        stopVideo = () => {};
-      };
-    }
-    function back() { stopVideo(); playing = null; player.hidden = true; player.replaceChildren(); body.hidden = false; render(); }
-
-    // Keys work anywhere on the page while a video is open. Caught first, so the
-    // site's own player doesn't also react to them.
+    // While the panel is open, keys don't reach the site's player behind it.
+    // Tab, Enter and so on still do their normal thing.
     window.addEventListener('keydown', (ev) => {
       if (page.hidden || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const video = player.querySelector('video');
-      if (ev.key === 'Escape') {
-        if (document.fullscreenElement) return;
-        if (playing) back(); else close();
-      } else if (video && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
-        video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + (ev.key === 'ArrowLeft' ? -5 : 5)));
-      } else if (video && ev.key === ' ' && !onAButton()) {
-        if (video.paused) video.play().catch(() => {}); else video.pause();
-      } else if (video && (ev.key === 'f' || ev.key === 'F')) {
-        if (document.fullscreenElement) document.exitFullscreen(); else video.requestFullscreen().catch(() => {});
-      } else {
-        ev.stopImmediatePropagation();     // Tab, Enter and so on still do their normal thing
-        return;
-      }
-      ev.preventDefault();
+      if (ev.key === 'Escape') { close(); ev.preventDefault(); }
       ev.stopImmediatePropagation();
     }, true);
-    window.addEventListener('pagehide', () => stopVideo());
 
     function say(text) {
       if (toast) toast.remove();
@@ -1162,14 +1082,13 @@
       page.focus({ preventScroll: true });
     }
     function close() {
-      if (playing) back();
       removing = sure = null;
       page.hidden = true;
       document.documentElement.style.overflow = before;
       env.closed();
     }
     return {
-      open, close, play, say,
+      open, close, say,
       isOpen: () => !page.hidden,
       dark: (on) => page.classList.toggle('gg-dark', on),
       update: (d) => { data = d; render(); }
@@ -1183,17 +1102,6 @@
   host.id = 'gg-offline';
   const ui = makeUi(host.attachShadow({ mode: 'open' }), {
     closed: () => draw(),
-    video: async (e) => {
-      if (access !== 'granted') {
-        if (!folder || await folder.requestPermission({ mode: 'readwrite' }) !== 'granted') { ui.say('Allow the folder first.'); return null; }
-        access = 'granted';
-        folderReady();
-      }
-      const file = await fileAt(e.path);
-      document.querySelectorAll('video').forEach((v) => v.pause());     // the site's own player
-      const url = URL.createObjectURL(file);
-      return { url, free: () => URL.revokeObjectURL(url) };
-    },
     act: {
       choose: () => chooseFolder(),
       allow: () => allowFolder(),
@@ -1340,7 +1248,7 @@
     const L = live.get(ep.id);
     const s = !rec ? 'none' : rec.state === 'done' ? 'done' : rec.state === 'error' ? 'error' : 'busy';
     const share = rec && /ready|saving/.test(rec.state) ? 100 : L ? Math.round(L.share * 100) : 0;
-    const text = { none: `Download ${ep.name}`, done: `${ep.name} is downloaded. Click to play it`, error: `${ep.name} didn't download. ${rec && rec.error} Click to try again`,
+    const text = { none: `Download ${ep.name}`, done: `${ep.name} is downloaded`, error: `${ep.name} didn't download. ${rec && rec.error} Click to try again`,
       busy: `${ep.name}: ${rec && rec.state === 'paused' ? 'paused' : rec && rec.state === 'queued' ? 'waiting its turn' : share + '%'}` }[s];
     const now = s + share + text;
     if (b.dataset.now === now) return;
@@ -1450,10 +1358,7 @@
     const rec = ep && eps.get(ep.id);
     if (!ep) return;
     if (!rec || rec.state === 'error') start([ep]);
-    else {
-      openPanel();
-      if (rec.state === 'done') ui.play(rec);
-    }
+    else openPanel();
   }
   for (const type of ['click', 'keydown', 'pointerdown', 'mousedown', 'auxclick']) window.addEventListener(type, onButton, true);
 
