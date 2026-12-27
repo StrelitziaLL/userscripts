@@ -461,23 +461,53 @@
         size = r.size; dur = r.duration;
       }
     });
-    let cover = null;
-    try {
-      cover = [dirName, 'cover' + (/\.(jpe?g|png|webp|gif|avif)$/i.exec(ep.pic) || ['.jpg'])[0].toLowerCase()];
-      const there = await fileAt(cover).then((f) => f.size > 0, () => false);
-      if (!there) {
-        const r = await get(ep.pic, AbortSignal.timeout(20000));
-        await writeFile(dir, cover[1], (out) => out.write(new Blob(r.parts)));
-      }
-    } catch (e) { cover = null; }
+    const cover = [dirName, 'cover.jpg'];
+    if (!await fileAt(cover).then((f) => f.size > 0, () => false)) {
+      const picture = await still(await fileAt([dirName, name])).catch(() => null);
+      if (picture) await writeFile(dir, cover[1], (out) => out.write(picture));
+    }
     await editList((l) => {
-      l.shows[ep.vod] = { name: ep.show, cover: cover || (l.shows[ep.vod] || {}).cover || null };
+      l.shows[ep.vod] = { name: ep.show, cover, pic: ep.pic };
       l.eps = l.eps.filter((e) => e.id !== id);
       l.eps.push({
         id, vod: ep.vod, show: ep.show, name: ep.name, order: ep.order, source: ep.source, several: ep.several,
         path: [dirName, name], size, dur, savedAt: Date.now()
       });
     });
+  }
+
+  // A picture from the episode, for the offline page. (The site's picture server lets
+  // pages show its covers but not save them.)
+  async function still(file) {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    const on = (type) => new Promise((ok, bad) => {
+      v.addEventListener(type, ok, { once: true });
+      v.addEventListener('error', () => bad(v.error), { once: true });
+      setTimeout(() => bad(new Error('too slow')), 10000);
+    });
+    try {
+      v.muted = true; v.preload = 'auto';
+      const loaded = on('loadeddata');
+      v.src = url;
+      await loaded;
+      const c = document.createElement('canvas');
+      c.width = 300; c.height = 450;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      for (const at of [0.3, 0.42, 0.55, 0.68]) {
+        const there = on('seeked');
+        v.currentTime = v.duration * at;
+        await there;
+        const w = Math.min(v.videoWidth, v.videoHeight * 2 / 3), h = Math.min(v.videoHeight, v.videoWidth * 1.5);
+        g.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, 300, 450);
+        // Not a black or nearly black moment
+        const d = g.getImageData(0, 0, 300, 450).data;
+        let light = 0;
+        for (let i = 0; i < d.length; i += 400) light += d[i] + d[i + 1] + d[i + 2];
+        if (light / (d.length / 400) / 3 > 50) break;
+      }
+      return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+    } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
   }
 
   const byTurn = (a, b) => a.turn - b.turn;
@@ -873,7 +903,7 @@
   // ---------------------------------------------------------------
   // 6. The list and the player. The same code runs in the panel on the site and in the
   //    offline page (it is copied into that file), so it uses nothing from outside.
-  //    env: { file, video(ep), cover(show, set), act: {...} or null }
+  //    env: { file, video(ep), cover(show, img), act: {...} or null }
   // ---------------------------------------------------------------
   function makeUi(root, env) {
     const CSS = `
@@ -1061,7 +1091,7 @@
           const all = inOrder(vod);
           const show = data.shows[vod] || {};
           const pic = el('img', { className: 'pic', alt: '', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });   // empty until there is a cover
-          env.cover(show, (u) => { pic.src = u; });
+          env.cover(show, pic);
           const several = new Set(all.map((e) => e.source)).size > 1;
           const may = env.act && access === 'granted', on = removing === vod;
           return el('div', { className: 'card show' }, pic, el('div', {},
@@ -1182,7 +1212,7 @@
       const ui = makeUi(document.body, {
         file: true, act: null,
         video: async (e) => ({ url: url(e.path) }),
-        cover: (show, set) => { if (show.cover) set(url(show.cover)); }
+        cover: (show, img) => { if (show.cover) img.src = url(show.cover); }
       });
       const mode = matchMedia('(prefers-color-scheme: dark)');
       const paint = () => ui.dark(mode.matches);
@@ -1223,13 +1253,19 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
       const url = URL.createObjectURL(file);
       return { url, free: () => URL.revokeObjectURL(url) };
     },
-    cover: async (show, set) => {
-      if (!show.cover || access !== 'granted') return;
-      const k = show.cover.join('/');
-      try {
-        if (!coverUrls.has(k)) coverUrls.set(k, URL.createObjectURL(await fileAt(show.cover)));
-        set(coverUrls.get(k));
-      } catch (e) { /* no cover: an empty frame */ }
+    // The site's own cover, or the picture in the folder when that doesn't load
+    cover: (show, img) => {
+      const own = async () => {
+        if (!show.cover || access !== 'granted') return;
+        const k = show.cover.join('/');
+        try {
+          if (!coverUrls.has(k)) coverUrls.set(k, URL.createObjectURL(await fileAt(show.cover)));
+          img.src = coverUrls.get(k);
+        } catch (e) { /* no picture: an empty frame */ }
+      };
+      if (!show.pic) { own(); return; }
+      img.addEventListener('error', own, { once: true });
+      img.src = show.pic;
     },
     act: {
       choose: () => chooseFolder(),
