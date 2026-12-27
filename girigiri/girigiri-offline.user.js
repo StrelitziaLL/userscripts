@@ -14,6 +14,7 @@
 
 /* 1.1: only the video files go into the folder. The page "Watch offline.html" and the
    cover pictures that 1.0 put there are gone, and are removed if you still have them.
+   The Downloaded list has no covers either.
 
    How it works
    - Older shows are one .mp4 per episode, which is downloaded in 2 MB parts. Newer
@@ -37,7 +38,6 @@
   'use strict';
 
   const API = 'https://m3u8.girigirilove.com/api.php/Vod/get_detail?vod_id=';
-  const COVERS = 'https://jpg.girigirilove.com/';
   const DOWNLOADS = 6;             // at the same time
   const DOWNLOADS_WATCHING = 2;    // while a video is playing on the site
   const PART = 2 * 1048576;        // .mp4 files are downloaded in parts of this size
@@ -198,18 +198,18 @@
 
   // Match files that were listed by name with the episodes of the show that is open
   async function adopt(episodes) {
-    const loose = [...eps.values()].filter((e) => e.state === 'done' && (e.id.startsWith('file:') || !e.pic));
+    const loose = [...eps.values()].filter((e) => e.state === 'done' && e.id.startsWith('file:'));
     if (!loose.length) return;
     const pairs = [];
     for (const old of loose) {
-      const ep = episodes.find((e) => e.id === old.id || (old.id.startsWith('file:') && !eps.has(e.id) && samePath(placeOf(e), old.path)));
-      if (ep && (ep.pic || ep.id !== old.id)) pairs.push([old, ep]);
+      const ep = episodes.find((e) => !eps.has(e.id) && samePath(placeOf(e), old.path));
+      if (ep) pairs.push([old, ep]);
     }
     if (!pairs.length) return;
     await tx(['eps'], 'readwrite', async (s) => {
       for (const [old, ep] of pairs) {
         const now = await asked(s.get(old.id));
-        if (!now || (old.id !== ep.id && await asked(s.get(ep.id)))) continue;
+        if (!now || await asked(s.get(ep.id))) continue;
         s.delete(old.id);
         s.put({ ...now, ...ep });
       }
@@ -906,7 +906,6 @@
       .job b { font-weight:600; overflow-wrap:anywhere; }
       .bar { height:5px; border-radius:9px; background:var(--soft); overflow:hidden; margin-top:4px; } .bar i { display:block; height:100%; background:var(--pink); border-radius:9px; }
       .err { color:var(--bad); }
-      .show { display:grid; grid-template-columns:92px 1fr; gap:18px; } .show > .pic { width:92px; aspect-ratio:2/3; border-radius:14px; object-fit:cover; background:var(--soft); }
       .head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-bottom:12px; }
       .eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; }
       .ep { position:relative; overflow:hidden; background:var(--bg); padding:6px 10px; min-width:0; text-overflow:ellipsis; }
@@ -917,7 +916,7 @@
       video { display:block; width:100%; max-height:calc(100vh - 210px); background:#000; border-radius:20px; outline:none; }
       .under { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:14px 0; }
       .toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); max-width:min(560px,90vw); background:var(--fg); color:var(--bg); border-radius:16px; padding:10px 18px; z-index:3; }
-      @media (max-width:640px) { .in { padding:0 14px 48px; } .show { grid-template-columns:64px 1fr; gap:12px; } .show > .pic { width:64px; } .top { flex-wrap:wrap; } h1 { font-size:20px; } }`;
+      @media (max-width:640px) { .in { padding:0 14px 48px; } .top { flex-wrap:wrap; } h1 { font-size:20px; } }`;
     const el = (tag, props, ...kids) => {
       const n = document.createElement(tag);
       for (const k in props || {}) {
@@ -1065,16 +1064,14 @@
         for (const e of data.eps) newest[e.vod] = Math.max(newest[e.vod] || 0, e.savedAt || 0);
         const cards = Object.keys(newest).sort((a, b) => newest[b] - newest[a]).map((vod) => {
           const all = inOrder(vod);
-          const pic = el('img', { className: 'pic', alt: '', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });   // empty until there is a cover
-          pic.src = (all.find((e) => e.pic) || {}).pic || pic.src;       // the site's own cover
           const several = new Set(all.map((e) => e.source)).size > 1;
           const may = access === 'granted', on = removing === vod;
-          return el('div', { className: 'card show' }, pic, el('div', {},
+          return el('div', { className: 'card' },
             el('div', { className: 'head' }, el('h2', { className: 'grow' }, all[0].show),
               may && on && twice('v' + vod, 'Delete all', `Delete all ${all.length}?`, () => { removing = null; env.act.removeShow(vod); }),
               may && el('button', { className: 'plain', on: () => { removing = on ? null : vod; render(); } }, on ? 'Done' : 'Delete…'),
               el('div', { className: 'dim src' }, `${plural(all.length, 'episode')} · ${size(all.reduce((n, e) => n + (e.size || 0), 0))}`)),
-            el('div', { className: 'eps' }, ...all.map((e) => epButton(e, w, several)))));
+            el('div', { className: 'eps' }, ...all.map((e) => epButton(e, w, several))));
         });
         if (!cards.length && !jobs.length) {
           cards.push(el('div', { className: 'card empty' }, el('h2', {}, 'No episodes yet'),
@@ -1294,8 +1291,7 @@
         return {
           id: url, vod: String(vod), show: info.vod_name || `Show ${vod}`,
           name: at < 0 ? String(i + 1) : part.slice(0, at).trim(), order: i,
-          source: LANG[from[n]] || from[n] || String(n + 1), several: lists.length > 1,
-          pic: info.vod_pic ? new URL(info.vod_pic, COVERS).href : ''
+          source: LANG[from[n]] || from[n] || String(n + 1), several: lists.length > 1
         };
       }));
     })();
