@@ -1430,7 +1430,7 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
   function setRow(b, list) {
     const left = list.filter((e) => !eps.has(e.id) || /paused|error/.test(eps.get(e.id).state)).length;
     b.parentElement.hidden = false;
-    const text = b.dataset.sure ? `Download ${left} episodes? Click again` : left ? `Download all ${left === list.length ? left : left + ' left'}`
+    const text = b.dataset.sure ? `Download ${left} episodes? Click again` : left ? (left === list.length ? `Download all ${left}` : `Download the other ${left}`)
       : list.every((e) => eps.get(e.id).state === 'done') ? 'All downloaded' : 'All in the list';
     if (b.dataset.now !== text) { b.dataset.now = text; b.innerHTML = ICON[left ? 'down' : 'done'] + '<span></span>'; b.lastChild.textContent = text; }
   }
