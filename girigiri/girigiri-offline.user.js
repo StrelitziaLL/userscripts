@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         GiriGiri (Watch Offline)
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
-// @description  Puts a download button on every episode on ani.girigirilove.com and saves episodes as normal .mp4 files in a folder you choose. A Downloaded button at the top of the site lists them and plays them from the folder. The folder also gets a page called "Watch offline.html" that lists and plays everything with no internet at all.
+// @description  Puts a download button on every episode on ani.girigirilove.com and saves episodes as normal .mp4 files in a folder you choose, and nothing else. A Downloaded button at the top of the site lists them and plays them from the folder. With no internet, open the files from the folder with any video player.
 // @match        *://ani.girigirilove.com/*
 // @run-at       document-end
 // @noframes
@@ -12,7 +12,10 @@
 // @inject-into  content
 // ==/UserScript==
 
-/* How it works
+/* 1.1: only the video files go into the folder. The page "Watch offline.html" and the
+   cover pictures that 1.0 put there are gone, and are removed if you still have them.
+
+   How it works
    - Older shows are one .mp4 per episode, which is downloaded in 2 MB parts. Newer
      shows are a playlist of a few hundred short .ts pieces, which are downloaded and
      then put into one .mp4 (the picture and sound are copied, not re-encoded, so
@@ -23,8 +26,9 @@
      parts are deleted.
    - Downloads run in one tab at a time and only while a tab of the site is open.
      While you watch something on the site they slow down or wait, so it doesn't freeze.
-   - The list of saved episodes lives in the folder itself, inside "Watch offline.html".
-     Choosing the same folder again (after clearing Chrome's data, say) brings it back.
+   - The folder holds a folder per show with its .mp4 files. The Downloaded list follows
+     those files: delete one by hand and it leaves the list, choose a folder that already
+     has episodes in it (after clearing Chrome's data, say) and they are listed again.
    - It runs separately from the page's own code ("inject-into content"), so the other
      GiriGiri scripts don't see its downloads and it doesn't touch the site's player.
    Choosing a folder needs Chrome or Edge. */
@@ -34,8 +38,6 @@
 
   const API = 'https://m3u8.girigirilove.com/api.php/Vod/get_detail?vod_id=';
   const COVERS = 'https://jpg.girigirilove.com/';
-  const PAGE = 'Watch offline.html';
-  const PAGE_VERSION = 1;          // raise when the offline page changes, so folders get the new one
   const DOWNLOADS = 6;             // at the same time
   const DOWNLOADS_WATCHING = 2;    // while a video is playing on the site
   const PART = 2 * 1048576;        // .mp4 files are downloaded in parts of this size
@@ -88,7 +90,6 @@
     return out;
   }
   const partsOf = (id) => IDBKeyRange.bound([id, 0], [id, Infinity]);
-  const getKv = (k) => tx(['kv'], 'readonly', (kv) => asked(kv.get(k)));
 
   // Change one episode. fn gets the stored record and returns the new one, or nothing to
   // leave it alone (it may have been paused or removed in another tab meanwhile).
@@ -142,9 +143,7 @@
   }
 
   // ---------------------------------------------------------------
-  // 3. The folder
-  //    The list of saved episodes is kept as data inside the offline page:
-  //    { shows: { [show number]: { name, cover } }, eps: [records] }
+  // 3. The folder: "Show/Show - 01.mp4"
   // ---------------------------------------------------------------
   const safeName = (s) => (String(s).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ')
     .trim().replace(/^[.~]+|[. ]+$/g, '').slice(0, 90).trim()) || 'Untitled';
@@ -160,58 +159,75 @@
     catch (e) { try { await out.abort(); } catch (x) { /* already closed */ } throw e; }
   }
 
-  async function readList() {
-    let text;
-    try { text = await (await folder.getFileHandle(PAGE)).getFile().then((f) => f.text()); }
-    catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
-    try {
-      const m = /<script id="gg-data" type="application\/json">([\s\S]*?)<\/script>/.exec(text);
-      const list = JSON.parse(m[1]);
-      return Array.isArray(list.eps) && list.shows ? list : null;
-    } catch (e) { return null; }
-  }
+  const placeOf = (ep) => [safeName(ep.show), `${safeName(ep.show)} - ${safeName(ep.name)}${ep.several ? ` [${safeName(ep.source)}]` : ''}.mp4`];
+  const samePath = (a, b) => a.join('/') === b.join('/');
 
-  // Change the list in the folder and copy the result to every tab. The folder is asked
-  // each time, since another tab or computer may have changed it. When its page is gone
-  // the list is rebuilt from what this browser remembers, unless the folder is new.
-  function editList(change, isNew) {
-    return navigator.locks.request('ggOffline.list', async () => {
-      const old = await readList();
-      let list = old;
-      if (!list) {
-        list = { shows: {}, eps: [] };
-        if (!isNew) {
-          list.shows = (await getKv('shows')) || {};
-          list.eps = (await tx(['eps'], 'readonly', (s) => asked(s.getAll()))).filter((e) => e.state === 'done');
-        }
-      }
-      if (change) await change(list);
-      const used = new Set(list.eps.map((e) => String(e.vod)));
-      for (const k of Object.keys(list.shows)) if (!used.has(k)) delete list.shows[k];
-      if (!old || change || old.version !== PAGE_VERSION) {
-        const html = offlinePage(list);
-        await writeFile(folder, PAGE, (out) => out.write(html));
-      }
-      await tx(['eps', 'kv', 'parts', 'plans'], 'readwrite', async (s, kv, parts, plans) => {
-        const keep = new Set(list.eps.map((e) => e.id));
-        for (const e of await asked(s.getAll())) if (e.state === 'done' && !keep.has(e.id)) s.delete(e.id);
-        for (const e of list.eps) { s.put({ ...e, state: 'done' }); parts.delete(partsOf(e.id)); plans.delete(e.id); }
-        kv.put(list.shows, 'shows');
-      });
-      tell({ type: 'change' });
-    });
-  }
-
-  // Forget episodes whose file was deleted or moved outside the site
+  // Make the list match the files that are in the folder. A file this browser doesn't
+  // know is listed by its name, with "file:..." as its id until its show is opened (see adopt).
   async function checkFiles() {
     if (access !== 'granted') return;
-    const gone = new Set();
-    const list = await readList();
-    for (const e of list ? list.eps : []) {
-      try { await fileAt(e.path); } catch (x) { if (x.name === 'NotFoundError') gone.add(e.id); }
+    await cleanUp10().catch(warn);
+    const found = new Map();
+    for await (const [dir, d] of folder.entries()) {
+      if (d.kind !== 'directory') continue;
+      for await (const [name, f] of d.entries()) {
+        if (f.kind === 'file' && name.startsWith(dir + ' - ') && name.endsWith('.mp4')) found.set(dir + '/' + name, [dir, name, f]);
+      }
     }
-    if (gone.size || !list) await editList((l) => { l.eps = l.eps.filter((e) => !gone.has(e.id)); });
-    else await editList(null);
+    const done = (await tx(['eps'], 'readonly', (s) => asked(s.getAll()))).filter((e) => e.state === 'done');
+    const gone = [];
+    for (const e of done) {
+      if (found.delete(e.path.join('/'))) continue;
+      try { await fileAt(e.path); } catch (x) { if (x.name === 'NotFoundError') gone.push(e.id); else throw x; }
+    }
+    const fresh = [];
+    for (const [key, [dir, name, f]] of found) {
+      const file = await f.getFile();
+      const m = /^(.*?)(?: \[([^\]]+)\])?(?: \(\d+\))?$/.exec(name.slice(dir.length + 3, -4));
+      fresh.push({ id: 'file:' + key, vod: 'dir:' + dir, show: dir, name: m[1], order: parseFloat(m[1]) || 0, source: m[2] || '', several: !!m[2],
+        path: [dir, name], size: file.size, savedAt: file.lastModified, state: 'done' });
+    }
+    if (!gone.length && !fresh.length) return;
+    await tx(['eps'], 'readwrite', async (s) => {
+      for (const id of gone) s.delete(id);
+      const known = new Set((await asked(s.getAll())).filter((e) => e.path).map((e) => e.path.join('/')));
+      for (const e of fresh) if (!known.has(e.path.join('/'))) s.put(e);
+    });
+    tell({ type: 'change' });
+  }
+
+  // Match files that were listed by name with the episodes of the show that is open
+  async function adopt(episodes) {
+    const loose = [...eps.values()].filter((e) => e.state === 'done' && (e.id.startsWith('file:') || !e.pic));
+    if (!loose.length) return;
+    const pairs = [];
+    for (const old of loose) {
+      const ep = episodes.find((e) => e.id === old.id || (old.id.startsWith('file:') && !eps.has(e.id) && samePath(placeOf(e), old.path)));
+      if (ep && (ep.pic || ep.id !== old.id)) pairs.push([old, ep]);
+    }
+    if (!pairs.length) return;
+    await tx(['eps'], 'readwrite', async (s) => {
+      for (const [old, ep] of pairs) {
+        const now = await asked(s.get(old.id));
+        if (!now || (old.id !== ep.id && await asked(s.get(ep.id)))) continue;
+        s.delete(old.id);
+        s.put({ ...now, ...ep });
+      }
+    });
+    tell({ type: 'change' });
+  }
+
+  // Version 1.0 also put a page and cover pictures into the folder
+  async function cleanUp10() {
+    let text;
+    try { text = await (await (await folder.getFileHandle('Watch offline.html')).getFile()).text(); }
+    catch (e) { return; }
+    const m = /<script id="gg-data" type="application\/json">([\s\S]*?)<\/script>/.exec(text);
+    if (!m) return;                                    // not ours
+    for (const show of Object.values(JSON.parse(m[1]).shows)) {
+      if (show.cover) await (await dirAt(show.cover.slice(0, -1))).removeEntry(show.cover[1]).catch(() => {});
+    }
+    await folder.removeEntry('Watch offline.html');
   }
 
   async function chooseFolder() {
@@ -225,8 +241,11 @@
     const same = folder && await folder.isSameEntry(dir).catch(() => false);
     await tx(['kv'], 'readwrite', (kv) => { kv.put(dir, 'folder'); });
     folder = dir; access = 'granted';
-    try { await editList(null, !same); }
-    catch (e) { warn(e); ui.say(`Couldn't write to that folder: ${e.message}`); }
+    try {
+      // The list belongs to the folder, so a different folder starts with its own
+      if (!same) await tx(['eps'], 'readwrite', async (s) => { for (const e of await asked(s.getAll())) if (e.state === 'done') s.delete(e.id); });
+      await checkFiles();
+    } catch (e) { warn(e); ui.say(`Couldn't read that folder: ${e.message}`); }
     folderReady();
   }
   // Chrome may want a click before a page may use the folder again
@@ -444,12 +463,10 @@
       if (!b) throw Object.assign(new Error('part missing'), { missing: true });
       return b;
     };
-    const list = (await readList()) || { eps: [] };
-    const taken = new Set(list.eps.filter((e) => e.id !== id).map((e) => e.path.join('/')));
-    const dirName = safeName(ep.show);
-    const base = safeName(ep.show) + ' - ' + safeName(ep.name) + (ep.several ? ` [${safeName(ep.source)}]` : '');
-    let name = base + '.mp4';
-    for (let n = 2; taken.has(dirName + '/' + name); n++) name = `${base} (${n}).mp4`;
+    const taken = new Set([...eps.values()].filter((e) => e.state === 'done' && e.id !== id).map((e) => e.path.join('/')));
+    const [dirName, first] = placeOf(ep);
+    let name = first;
+    for (let n = 2; taken.has(dirName + '/' + name); n++) name = first.replace(/\.mp4$/, ` (${n}).mp4`);
     const dir = await dirAt([dirName], true);
     let size = 0, dur = 0;
     await writeFile(dir, name, async (out) => {
@@ -461,53 +478,13 @@
         size = r.size; dur = r.duration;
       }
     });
-    const cover = [dirName, 'cover.jpg'];
-    if (!await fileAt(cover).then((f) => f.size > 0, () => false)) {
-      const picture = await still(await fileAt([dirName, name])).catch(() => null);
-      if (picture) await writeFile(dir, cover[1], (out) => out.write(picture));
-    }
-    await editList((l) => {
-      l.shows[ep.vod] = { name: ep.show, cover, pic: ep.pic };
-      l.eps = l.eps.filter((e) => e.id !== id);
-      l.eps.push({
-        id, vod: ep.vod, show: ep.show, name: ep.name, order: ep.order, source: ep.source, several: ep.several,
-        path: [dirName, name], size, dur, savedAt: Date.now()
-      });
+    await tx(['eps', 'parts', 'plans'], 'readwrite', async (s, parts, plans) => {
+      const { state, turn, bytes, error, again, ...rest } = ep;
+      // Listed by its name in the meantime (see checkFiles)
+      for (const e of await asked(s.getAll())) if (e.state === 'done' && samePath(e.path, [dirName, name])) s.delete(e.id);
+      s.put({ ...rest, state: 'done', path: [dirName, name], size, dur, savedAt: Date.now() });
+      parts.delete(partsOf(id)); plans.delete(id);
     });
-  }
-
-  // A picture from the episode, for the offline page. (The site's picture server lets
-  // pages show its covers but not save them.)
-  async function still(file) {
-    const url = URL.createObjectURL(file);
-    const v = document.createElement('video');
-    const on = (type) => new Promise((ok, bad) => {
-      v.addEventListener(type, ok, { once: true });
-      v.addEventListener('error', () => bad(v.error), { once: true });
-      setTimeout(() => bad(new Error('too slow')), 10000);
-    });
-    try {
-      v.muted = true; v.preload = 'auto';
-      const loaded = on('loadeddata');
-      v.src = url;
-      await loaded;
-      const c = document.createElement('canvas');
-      c.width = 300; c.height = 450;
-      const g = c.getContext('2d', { willReadFrequently: true });
-      for (const at of [0.3, 0.42, 0.55, 0.68]) {
-        const there = on('seeked');
-        v.currentTime = v.duration * at;
-        await there;
-        const w = Math.min(v.videoWidth, v.videoHeight * 2 / 3), h = Math.min(v.videoHeight, v.videoWidth * 1.5);
-        g.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, 300, 450);
-        // Not a black or nearly black moment
-        const d = g.getImageData(0, 0, 300, 450).data;
-        let light = 0;
-        for (let i = 0; i < d.length; i += 400) light += d[i] + d[i + 1] + d[i + 2];
-        if (light / (d.length / 400) / 3 > 50) break;
-      }
-      return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
-    } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
   }
 
   const byTurn = (a, b) => a.turn - b.turn;
@@ -901,9 +878,8 @@
   }
 
   // ---------------------------------------------------------------
-  // 6. The list and the player. The same code runs in the panel on the site and in the
-  //    offline page (it is copied into that file), so it uses nothing from outside.
-  //    env: { file, video(ep), cover(show, img), act: {...} or null }
+  // 6. The list and the player, in the panel on the site
+  //    env: { video(ep), closed(), act: {...} }
   // ---------------------------------------------------------------
   function makeUi(root, env) {
     const CSS = `
@@ -975,9 +951,9 @@
     const player = el('div', { hidden: true });
     page.append(el('div', { className: 'in' }, top, body, player));
     root.append(el('style', { textContent: CSS }), page);
-    page.hidden = !env.file;
+    page.hidden = true;
 
-    let data = { eps: [], shows: {}, jobs: [], folder: '', access: 'granted' };
+    let data = { eps: [], jobs: [], folder: '', access: 'granted' };
     let playing = null, removing = null, sure = null, toast = null;
 
     // A button that must be clicked twice
@@ -1053,14 +1029,14 @@
         el('div', { className: 'grow' }, el('h1', {}, 'Downloaded'),
           el('div', { className: 'dim' }, data.eps.length ? `${plural(data.eps.length, 'episode')} · ${size(total)}` : 'Nothing saved yet',
             data.folder ? ` · in the folder "${data.folder}"` : '')),
-        env.act && data.folder && access === 'granted' && el('button', { on: env.act.choose }, 'Change folder'),
-        env.act && el('button', { on: close }, 'Close')
+        data.folder && access === 'granted' && el('button', { on: env.act.choose }, 'Change folder'),
+        el('button', { on: close }, 'Close')
       ]);
       part(notes, [access, data.folder], () => [
-        env.act && access === 'none' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, 'Choose where episodes go'),
+        access === 'none' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, 'Choose where episodes go'),
           el('p', { className: 'dim' }, 'Make a new folder, for example "Anime" inside Movies or Videos. Chrome doesn\'t accept the whole Documents, Downloads or Desktop folder, only a folder inside them.')),
         el('button', { className: 'main', on: env.act.choose }, 'Choose folder')),
-        env.act && access === 'prompt' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, `Let the site use "${data.folder}" again`),
+        access === 'prompt' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, `Let the site use "${data.folder}" again`),
           el('p', { className: 'dim' }, 'Pick "Allow on every visit" and Chrome won\'t ask again.')),
         el('button', { on: env.act.choose }, 'Change folder'), el('button', { className: 'main', on: env.act.allow }, 'Allow'))
       ]);
@@ -1084,18 +1060,17 @@
         m.fill.style.width = (j.live ? j.live.share * 100 : 0) + '%';
       }
       const w = watched();
-      part(shows, [access, removing, sure, data.eps, data.shows, w, !jobs.length], () => {
+      part(shows, [access, removing, sure, data.eps, w, !jobs.length], () => {
         const newest = {};
         for (const e of data.eps) newest[e.vod] = Math.max(newest[e.vod] || 0, e.savedAt || 0);
         const cards = Object.keys(newest).sort((a, b) => newest[b] - newest[a]).map((vod) => {
           const all = inOrder(vod);
-          const show = data.shows[vod] || {};
           const pic = el('img', { className: 'pic', alt: '', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });   // empty until there is a cover
-          env.cover(show, pic);
+          pic.src = (all.find((e) => e.pic) || {}).pic || pic.src;       // the site's own cover
           const several = new Set(all.map((e) => e.source)).size > 1;
-          const may = env.act && access === 'granted', on = removing === vod;
+          const may = access === 'granted', on = removing === vod;
           return el('div', { className: 'card show' }, pic, el('div', {},
-            el('div', { className: 'head' }, el('h2', { className: 'grow' }, show.name || all[0].show),
+            el('div', { className: 'head' }, el('h2', { className: 'grow' }, all[0].show),
               may && on && twice('v' + vod, 'Delete all', `Delete all ${all.length}?`, () => { removing = null; env.act.removeShow(vod); }),
               may && el('button', { className: 'plain', on: () => { removing = on ? null : vod; render(); } }, on ? 'Done' : 'Delete…'),
               el('div', { className: 'dim src' }, `${plural(all.length, 'episode')} · ${size(all.reduce((n, e) => n + (e.size || 0), 0))}`)),
@@ -1103,7 +1078,7 @@
         });
         if (!cards.length && !jobs.length) {
           cards.push(el('div', { className: 'card empty' }, el('h2', {}, 'No episodes yet'),
-            el('p', { className: 'dim' }, env.act ? 'Open a show and click the arrow on an episode to download it.' : 'Download episodes on the GiriGiri site while you have internet. They show up here.')));
+            el('p', { className: 'dim' }, 'Open a show and click the arrow on an episode to download it.')));
         }
         return cards;
       });
@@ -1132,7 +1107,7 @@
       const several = new Set(inOrder(e.vod).map((x) => x.source)).size > 1;
       shown.delete(top);
       top.replaceChildren(el('button', { on: back }, '← Downloaded'), el('div', { className: 'grow' }, el('h2', {}, `${e.show} · ${e.name}`)),
-        env.act ? el('button', { on: close }, 'Close') : '');
+        el('button', { on: close }, 'Close'));
       const w = watched();
       player.replaceChildren(video,
         el('div', { className: 'under' },
@@ -1158,7 +1133,7 @@
       const video = player.querySelector('video');
       if (ev.key === 'Escape') {
         if (document.fullscreenElement) return;
-        if (playing) back(); else if (env.act) close(); else return;
+        if (playing) back(); else close();
       } else if (video && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
         video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + (ev.key === 'ArrowLeft' ? -5 : 5)));
       } else if (video && ev.key === ' ' && !onAButton()) {
@@ -1166,7 +1141,7 @@
       } else if (video && (ev.key === 'f' || ev.key === 'F')) {
         if (document.fullscreenElement) document.exitFullscreen(); else video.requestFullscreen().catch(() => {});
       } else {
-        if (env.act) ev.stopImmediatePropagation();     // Tab, Enter and so on still do their normal thing
+        ev.stopImmediatePropagation();     // Tab, Enter and so on still do their normal thing
         return;
       }
       ev.preventDefault();
@@ -1194,7 +1169,7 @@
       removing = sure = null;
       page.hidden = true;
       document.documentElement.style.overflow = before;
-      if (env.closed) env.closed();
+      env.closed();
     }
     return {
       open, close, play, say,
@@ -1204,43 +1179,12 @@
     };
   }
 
-  // The page that goes into the folder. The video files are next to it.
-  function offlinePage(list) {
-    const boot = function () {
-      const list = JSON.parse(document.getElementById('gg-data').textContent);
-      const url = (path) => path.map(encodeURIComponent).join('/');
-      const ui = makeUi(document.body, {
-        file: true, act: null,
-        video: async (e) => ({ url: url(e.path) }),
-        cover: (show, img) => { if (show.cover) img.src = url(show.cover); }
-      });
-      const mode = matchMedia('(prefers-color-scheme: dark)');
-      const paint = () => ui.dark(mode.matches);
-      mode.addEventListener('change', paint);
-      paint();
-      ui.update({ eps: list.eps, shows: list.shows, jobs: [], folder: '', access: 'granted' });
-    };
-    return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GiriGiri · Downloaded</title></head><body style="margin:0">
-<!-- Made by the "GiriGiri (Watch Offline)" script, and rewritten each time an episode is saved or deleted. Keep it next to the show folders. -->
-<script id="gg-data" type="application/json">${JSON.stringify({ version: PAGE_VERSION, shows: list.shows, eps: list.eps }).replace(/</g, '\\u003c')}</script>
-<script>
-document.body.style.minHeight = '100vh';
-${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
-(${boot.toString()})();
-</script></body></html>
-`;
-  }
-
   // ---------------------------------------------------------------
   // 7. On the site: the panel
   // ---------------------------------------------------------------
   const host = document.createElement('div');
   host.id = 'gg-offline';
-  const coverUrls = new Map();
   const ui = makeUi(host.attachShadow({ mode: 'open' }), {
-    file: false,
     closed: () => draw(),
     video: async (e) => {
       if (access !== 'granted') {
@@ -1252,20 +1196,6 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
       document.querySelectorAll('video').forEach((v) => v.pause());     // the site's own player
       const url = URL.createObjectURL(file);
       return { url, free: () => URL.revokeObjectURL(url) };
-    },
-    // The site's own cover, or the picture in the folder when that doesn't load
-    cover: (show, img) => {
-      const own = async () => {
-        if (!show.cover || access !== 'granted') return;
-        const k = show.cover.join('/');
-        try {
-          if (!coverUrls.has(k)) coverUrls.set(k, URL.createObjectURL(await fileAt(show.cover)));
-          img.src = coverUrls.get(k);
-        } catch (e) { /* no picture: an empty frame */ }
-      };
-      if (!show.pic) { own(); return; }
-      img.addEventListener('error', own, { once: true });
-      img.src = show.pic;
     },
     act: {
       choose: () => chooseFolder(),
@@ -1306,17 +1236,15 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
           catch (x) { if (x.name !== 'NotFoundError') throw x; }
         }
         const gone = new Set(saved.map((e) => e.id));
-        await editList((l) => {
-          l.eps = l.eps.filter((e) => !gone.has(e.id));
-        });
-        // A show with nothing left: take its cover and its folder away too, if nothing else is in it
+        await tx(['eps'], 'readwrite', (s) => { for (const id of gone) s.delete(id); });
+        // A show with nothing left: take its folder away too, if nothing else is in it
         for (const dir of new Set(saved.map((e) => e.path[0]))) {
           if ([...eps.values()].some((e) => e.state === 'done' && !gone.has(e.id) && e.path[0] === dir)) continue;
           try {
             const d = await dirAt([dir]);
             const left = [];
             for await (const name of d.keys()) left.push(name);
-            if (left.every((n) => /^(cover\.\w+|\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(n))) await folder.removeEntry(dir, { recursive: true });
+            if (left.every((n) => /^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(n))) await folder.removeEntry(dir, { recursive: true });
           } catch (x) { /* already gone */ }
         }
       }
@@ -1451,6 +1379,7 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
       let sources;
       try { sources = await getVod(m[1]); } catch (e) { return; }
       if (!location.pathname.includes('/' + m[1])) return;
+      adopt(sources.flat().filter(Boolean)).catch(warn);
       for (const grid of document.querySelectorAll('.episode-grid')) addButtons(grid, sources);
       draw();
     }, 150);
@@ -1551,10 +1480,10 @@ ${makeUi.toString().replace(/<\/script/gi, '<\\/script')}
       for (const b of document.querySelectorAll('.gg-off-b')) { const ep = badges.get(b); if (ep) setBadge(b, ep); }
       for (const b of document.querySelectorAll('.gg-off-all')) { const l = rows.get(b); if (l) setRow(b, l); }
       if (ui.isOpen()) {
-        getKv('shows').then((shows) => ui.update({
-          eps: all.filter((e) => e.state === 'done'), shows: shows || {}, folder: folder ? folder.name : '', access,
+        ui.update({
+          eps: all.filter((e) => e.state === 'done'), folder: folder ? folder.name : '', access,
           jobs: jobs.map((e) => ({ ...e, live: live.get(e.id) || null }))
-        })).catch(warn);
+        });
       }
     }, 60);
   }
