@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri (Watch Offline)
 // @namespace    linze.userscripts
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri-offline.user.js
 // @description  Puts a download button on every episode on ani.girigirilove.com and saves episodes as normal .mp4 files in a folder you choose, and nothing else. Watch them with any video player, with or without internet. A Downloaded button at the top of the site shows what is downloading and what is saved.
@@ -12,7 +12,9 @@
 // @inject-into  content
 // ==/UserScript==
 
-/* 1.1: everything is in Chinese like the site, and follows its 繁中 / 简中 button.
+/* 1.2: a safety check. Nothing is saved to your folder unless it really is a video, see
+   "Safety" below.
+   1.1: everything is in Chinese like the site, and follows its 繁中 / 简中 button.
    Only the video files go into the folder. The page "Watch offline.html" and the
    cover pictures that 1.0 put there are gone, and are removed if you still have them.
    The site's Downloaded list has no covers and no player any more: watch the files in
@@ -34,6 +36,10 @@
      has episodes in it (after clearing Chrome's data, say) and they are listed again.
    - It runs separately from the page's own code ("inject-into content"), so the other
      GiriGiri scripts don't see its downloads and it doesn't touch the site's player.
+   - Safety: only .mp4 and .m3u8 addresses are accepted. A ready .mp4 is refused before it
+     is downloaded if it doesn't start like one, and checked from start to end before it is
+     saved (mp4Fault below). Newer shows are rebuilt from their picture and sound alone, so
+     nothing else in the download gets into the file. This is not a virus scan.
    Choosing a folder needs Chrome or Edge. */
 
 (function () {
@@ -98,6 +104,7 @@
     gone: ['網站上已經沒有這個影片。', '网站上已经没有这个视频。'], refused: ['網站拒絕了下載（{0}）。', '网站拒绝了下载（{0}）。'],
     badData: ['網站傳回的影片資料不完整，請稍後重試。', '网站返回的视频数据不完整，请稍后重试。'],
     locked: ['這個影片有加密保護，無法儲存。', '这个视频有加密保护，无法保存。'], format: ['暫不支援儲存這種格式的影片。', '暂不支持保存这种格式的视频。'],
+    unsafe: ['安全檢查未通過：這不是正常的影片檔案，所以沒有儲存。', '安全检查未通过：这不是正常的视频文件，所以没有保存。'],
     damaged: ['下載的資料已損壞，請重試。', '下载的数据已损坏，请重试。'], noFolder: ['找不到資料夾，請重新選擇後再重試。', '找不到文件夹，请重新选择后再重试。'],
     full: ['磁碟空間不足，請清出空間後再重試。', '磁盘空间不足，请清理空间后再重试。'], other: ['發生錯誤（{0}），請重試。', '出现错误（{0}），请重试。']
   };
@@ -211,9 +218,17 @@
   }
   const fileAt = async (path) => (await (await dirAt(path.slice(0, -1))).getFileHandle(path[path.length - 1])).getFile();
   async function writeFile(dir, name, fill) {
-    const out = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    const file = await dir.getFileHandle(name, { create: true });
+    const out = await file.createWritable();
     try { await fill(out); await out.close(); }
-    catch (e) { try { await out.abort(); } catch (x) { /* already closed */ } throw e; }
+    catch (e) {
+      try { await out.abort(); } catch (x) { /* already closed */ }
+      // Nothing was written, so don't leave an empty file (and folder) behind
+      try {
+        if (!(await file.getFile()).size) { await dir.removeEntry(name); await folder.removeEntry(dir.name); }
+      } catch (x) { /* the folder has other files in it, or is gone */ }
+      throw e;
+    }
   }
 
   const placeOf = (ep) => [safeName(ep.show), `${safeName(ep.show)} - ${safeName(ep.name)}${ep.several ? ` [${safeName(ep.source)}]` : ''}.mp4`];
@@ -240,6 +255,7 @@
     const fresh = [];
     for (const [key, [dir, name, f]] of found) {
       const file = await f.getFile();
+      if (!file.size) continue;                      // being saved right now
       const m = /^(.*?)(?: \[([^\]]+)\])?(?: \(\d+\))?$/.exec(name.slice(dir.length + 3, -4));
       fresh.push({ id: 'file:' + key, vod: 'dir:' + dir, show: dir, name: m[1], order: parseFloat(m[1]) || 0, source: m[2] || '', several: !!m[2],
         path: [dir, name], size: file.size, savedAt: file.lastModified, state: 'done' });
@@ -384,9 +400,59 @@
     return { parts, total };
   }
 
+  // The safety check for episodes that come as a ready .mp4. A video file is a row of
+  // labelled boxes that fill it exactly: this looks at every one of them, so a program,
+  // a web page or a video with something else stuck onto it doesn't pass.
+  // read(from, length) gives bytes of the file. Returns what is wrong, or '' if nothing is.
+  const looksLikeMp4 = (b) => b.length >= 8 && String.fromCharCode(...b.subarray(4, 8)) === 'ftyp';
+  async function mp4Fault(size, read) {
+    const KNOWN = /^(ftyp|moov|mdat|free|skip|wide|pdin|udta|meta|uuid|sidx|ssix|styp|moof|mfra|prft|emsg)$/;
+    const boxAt = (b, at, end) => {
+      if (end - at < 8 || b.length < 8) return null;
+      const d = new DataView(b.buffer, b.byteOffset, b.length);
+      let len = d.getUint32(0), head = 8;
+      if (len === 1) { if (b.length < 16) return null; len = d.getUint32(8) * 2 ** 32 + d.getUint32(12); head = 16; }
+      else if (len === 0) len = end - at;            // up to the end of the file
+      return len < head || at + len > end ? null : { type: String.fromCharCode(...b.subarray(4, 8)), len, head };
+    };
+    let moov = null, media = false;
+    for (let at = 0; at < size;) {
+      const b = await read(at, Math.min(16, size - at));
+      if (!at && !looksLikeMp4(b)) return 'not an mp4';
+      const x = boxAt(b, at, size);
+      if (!x || !KNOWN.test(x.type)) return `unknown data at ${at}`;
+      if (x.type === 'mdat' && x.len > x.head) media = true;
+      if (x.type === 'moov') {
+        if (moov || x.len > 64 * 1048576) return 'bad index';
+        moov = await read(at + x.head, x.len - x.head);
+      }
+      at += x.len;
+    }
+    if (!moov || !media) return 'no video data';
+    // moov > trak > mdia > hdlr says what kind of track it is
+    const kinds = [];
+    const walk = (b, path) => {
+      for (let at = 0; at < b.length;) {
+        const x = boxAt(b.subarray(at), at, b.length);
+        if (!x) return;
+        const body = b.subarray(at + x.head, at + x.len);
+        if (x.type === path[0]) {
+          if (path.length > 1) walk(body, path.slice(1));
+          else kinds.push(String.fromCharCode(...body.subarray(8, 12)));
+        }
+        at += x.len;
+      }
+    };
+    walk(moov, ['trak', 'mdia', 'hdlr']);
+    return kinds.includes('vide') ? '' : 'no picture';
+  }
+
   async function makePlan(ep, signal) {
-    if (!/\.m3u8(\?|$)/i.test(ep.id)) {
-      const { total } = await get(ep.id, signal, [0, 15]);
+    const kind = /\.(m3u8|mp4)$/i.exec(new URL(ep.id).pathname);
+    if (!kind) throw new Refused('not a video address', 'unsafe');
+    if (kind[1].toLowerCase() === 'mp4') {
+      const { parts, total } = await getRange(ep.id, signal, 0, 15);
+      if (!looksLikeMp4(new Uint8Array(await new Blob(parts).arrayBuffer()))) throw new Refused('not an mp4', 'unsafe');
       if (!total) throw new Refused("The site doesn't say how big this video is.", 'badData');
       return { kind: 'mp4', size: total, count: Math.ceil(total / PART) };
     }
@@ -522,6 +588,20 @@
       if (!b) throw Object.assign(new Error('part missing'), { missing: true });
       return b;
     };
+    if (plan.kind === 'mp4') {
+      const fault = await mp4Fault(plan.size, async (from, length) => {
+        const pieces = [];
+        for (let at = from; at < from + length;) {
+          const i = Math.floor(at / PART), start = at - i * PART;
+          const b = (await part(i)).slice(start, start + from + length - at);
+          if (!b.size) throw Object.assign(new Error('wrong size'), { missing: true });
+          pieces.push(b);
+          at += b.size;
+        }
+        return new Uint8Array(await new Blob(pieces).arrayBuffer());
+      });
+      if (fault) throw Object.assign(new Refused(fault, 'unsafe'), { unsafe: true });
+    }
     const taken = new Set([...eps.values()].filter((e) => e.state === 'done' && e.id !== id).map((e) => e.path.join('/')));
     const [dirName, first] = placeOf(ep);
     let name = first;
@@ -608,6 +688,8 @@
       await patch(ep.id, (r) => ({ ...r, state: allowed ? 'error' : 'ready', error: ['noFolder'] }));
       return;
     }
+    // Don't keep what didn't pass the safety check
+    if (e.unsafe) await tx(['parts', 'plans'], 'readwrite', (parts, plans) => { parts.delete(partsOf(ep.id)); plans.delete(ep.id); });
     const text = e.name === 'QuotaExceededError' ? ['full'] : e instanceof Refused ? e.text : ['other', e.message];
     await patch(ep.id, (r) => ({ ...r, state: 'error', error: text }));
   }
@@ -811,7 +893,7 @@
     }
     finish(video.pid); finish(audio.pid);
     await flush();
-    if (!video.size.length || !video.sps || !video.pps) throw new Refused('No picture was found in this video.', 'format');
+    if (!video.size.length || !video.sps || !video.pps) throw Object.assign(new Refused('No picture was found in this video.', 'unsafe'), { unsafe: true });
 
     // Runs of the same value are stored once
     const runs = (n, at) => {
