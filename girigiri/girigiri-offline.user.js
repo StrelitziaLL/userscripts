@@ -12,7 +12,8 @@
 // @inject-into  content
 // ==/UserScript==
 
-/* 1.1: only the video files go into the folder. The page "Watch offline.html" and the
+/* 1.1: everything is in Chinese like the site, and follows its 繁中 / 简中 button.
+   Only the video files go into the folder. The page "Watch offline.html" and the
    cover pictures that 1.0 put there are gone, and are removed if you still have them.
    The site's Downloaded list has no covers and no player any more: watch the files in
    your own video player.
@@ -49,6 +50,61 @@
     if (signal) signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true });
   });
   const warn = (...a) => console.warn('[GiriGiri Offline]', ...a);
+
+  // ---------------------------------------------------------------
+  // The site's two languages: 繁中 (zh-TW) and 简中 (zh-CN)
+  // ---------------------------------------------------------------
+  const TEXT = {
+    downloaded: ['已下載', '已下载'],
+    topTitle: ['儲存在這台電腦上的劇集', '保存在这台电脑上的剧集'],
+    nothing: ['還沒有儲存任何劇集', '还没有保存任何剧集'],
+    count: ['{0} 集 · {1}', '{0} 集 · {1}'],
+    close: ['關閉', '关闭'],
+    inFolder: ['儲存在「{0}」資料夾', '保存在“{0}”文件夹'],
+    change: ['變更資料夾', '更改文件夹'],
+    chooseTitle: ['選擇儲存位置', '选择保存位置'],
+    chooseText: ['建議新增一個資料夾，例如在「影片」裡建立「Anime」。Chrome 不能直接使用整個「文件」、「下載」或「桌面」，請選擇其中的資料夾。',
+      '建议新建一个文件夹，例如在“影片”里建立“Anime”。Chrome 不能直接使用整个“文稿”、“下载”或“桌面”，请选择其中的文件夹。'],
+    choose: ['選擇資料夾', '选择文件夹'],
+    chooseOther: ['選擇其他資料夾', '选择其他文件夹'],
+    allowTitle: ['允許繼續使用「{0}」資料夾', '允许继续使用“{0}”文件夹'],
+    allowText: ['在 Chrome 的提示中選擇「每次造訪時都允許」（Allow on every visit），以後就不會再詢問。',
+      '在 Chrome 的提示中选择“每次访问时都允许”（Allow on every visit），以后就不会再询问。'],
+    allow: ['允許', '允许'],
+    downloading: ['下載中', '下载中'],
+    keepOpen: ['請保持網站分頁開啟。如果關閉，下次打開網站時會繼續下載。', '请保持网站标签页打开。如果关闭，下次打开网站时会继续下载。'],
+    pause: ['暫停', '暂停'], pauseAll: ['全部暫停', '全部暂停'],
+    resume: ['繼續', '继续'], resumeAll: ['全部繼續', '全部继续'],
+    retry: ['重試', '重试'],
+    cancel: ['取消下載', '取消下载'], cancelSure: ['確定取消？', '确定取消？'],
+    cancelAll: ['全部取消', '全部取消'], cancelAllSure: ['確定全部取消？', '确定全部取消？'],
+    hours: ['剩餘 {0} 小時 {1} 分鐘', '剩余 {0} 小时 {1} 分钟'], minutes: ['剩餘 {0} 分鐘', '剩余 {0} 分钟'], seconds: ['剩餘不到 1 分鐘', '剩余不到 1 分钟'],
+    queued: ['等待中', '等待中'], paused: ['已暫停', '已暂停'], saving: ['正在儲存到資料夾', '正在保存到文件夹'],
+    readyChoose: ['下載完成，選擇資料夾後即可儲存', '下载完成，选择文件夹后即可保存'],
+    readyAllow: ['下載完成，允許使用資料夾後即可儲存', '下载完成，允许使用文件夹后即可保存'],
+    slow: ['網站回應緩慢，正在重試', '网站响应缓慢，正在重试'], offline: ['等待網路連線', '等待网络连接'],
+    delete: ['刪除劇集', '删除剧集'], deleteOne: ['從資料夾刪除 {0}', '从文件夹删除 {0}'], finish: ['完成', '完成'],
+    deleteAll: ['全部刪除', '全部删除'], deleteAllSure: ['確定刪除 {0} 集？', '确定删除 {0} 集？'],
+    emptyTitle: ['還沒有下載的劇集', '还没有下载的剧集'], emptyText: ['打開一部作品，點集數旁的箭頭即可下載。', '打开一部作品，点集数旁的箭头即可下载。'],
+    // The buttons on the episodes and above them
+    get: ['下載 {0}', '下载 {0}'], got: ['{0} 已下載', '{0} 已下载'], failed: ['{0} 下載失敗，點擊重試。{1}', '{0} 下载失败，点击重试。{1}'], busy: ['{0} · {1}', '{0} · {1}'],
+    all: ['下載全部 {0} 集', '下载全部 {0} 集'], others: ['下載其餘 {0} 集', '下载其余 {0} 集'], allSure: ['確定下載 {0} 集？', '确定下载 {0} 集？'],
+    allGot: ['已全部下載', '已全部下载'], allBusy: ['已全部加入下載', '已全部加入下载'], still: ['尚未完成的下載', '尚未完成的下载'],
+    // What can go wrong
+    noPicker: ['這個瀏覽器無法儲存到資料夾，請使用 Chrome 或 Edge。', '这个浏览器无法保存到文件夹，请使用 Chrome 或 Edge。'],
+    cantOpen: ['無法打開這個資料夾（{0}）', '无法打开这个文件夹（{0}）'], cantRead: ['無法讀取這個資料夾（{0}）', '无法读取这个文件夹（{0}）'],
+    folderGone: ['找不到原來的資料夾，請點「變更資料夾」重新選擇。', '找不到原来的文件夹，请点“更改文件夹”重新选择。'],
+    cantDelete: ['無法刪除（{0}）', '无法删除（{0}）'], cantStart: ['無法開始下載（{0}）', '无法开始下载（{0}）'],
+    gone: ['網站上已經沒有這個影片。', '网站上已经没有这个视频。'], refused: ['網站拒絕了下載（{0}）。', '网站拒绝了下载（{0}）。'],
+    badData: ['網站傳回的影片資料不完整，請稍後重試。', '网站返回的视频数据不完整，请稍后重试。'],
+    locked: ['這個影片有加密保護，無法儲存。', '这个视频有加密保护，无法保存。'], format: ['暫不支援儲存這種格式的影片。', '暂不支持保存这种格式的视频。'],
+    damaged: ['下載的資料已損壞，請重試。', '下载的数据已损坏，请重试。'], noFolder: ['找不到資料夾，請重新選擇後再重試。', '找不到文件夹，请重新选择后再重试。'],
+    full: ['磁碟空間不足，請清出空間後再重試。', '磁盘空间不足，请清理空间后再重试。'], other: ['發生錯誤（{0}），請重試。', '出现错误（{0}），请重试。']
+  };
+  const lang = () => document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'zh-TW';
+  const t = (key, ...values) => TEXT[key][lang() === 'zh-CN' ? 1 : 0].replace(/\{(\d)\}/g, (m, n) => values[n]);
+  // Errors are remembered as [key, value], so they follow the language too (1.0 kept English text)
+  const errorText = (e) => Array.isArray(e) && TEXT[e[0]] ? t(...e) : t('other', '1.0');
 
   // ---------------------------------------------------------------
   // 1. What is remembered (IndexedDB)
@@ -233,12 +289,12 @@
 
   async function chooseFolder() {
     if (typeof window.showDirectoryPicker !== 'function') {
-      ui.say("This browser can't save into a folder. Use Chrome or Edge.");
+      ui.say('noPicker');
       return;
     }
     let dir;
     try { dir = await window.showDirectoryPicker({ id: 'gg-offline', mode: 'readwrite', startIn: 'videos' }); }
-    catch (e) { if (e.name !== 'AbortError') { warn(e); ui.say(`Chrome didn't open that folder: ${e.message}`); } return; }
+    catch (e) { if (e.name !== 'AbortError') { warn(e); ui.say('cantOpen', e.message); } return; }
     const same = folder && await folder.isSameEntry(dir).catch(() => false);
     await tx(['kv'], 'readwrite', (kv) => { kv.put(dir, 'folder'); });
     folder = dir; access = 'granted';
@@ -246,7 +302,7 @@
       // The list belongs to the folder, so a different folder starts with its own
       if (!same) await tx(['eps'], 'readwrite', async (s) => { for (const e of await asked(s.getAll())) if (e.state === 'done') s.delete(e.id); });
       await checkFiles();
-    } catch (e) { warn(e); ui.say(`Couldn't read that folder: ${e.message}`); }
+    } catch (e) { warn(e); ui.say('cantRead', e.message); }
     folderReady();
   }
   // Chrome may want a click before a page may use the folder again
@@ -255,7 +311,7 @@
     if (await folder.requestPermission({ mode: 'readwrite' }) !== 'granted') return refresh();
     access = 'granted';
     try { await checkFiles(); }
-    catch (e) { warn(e); if (e.name === 'NotFoundError') ui.say('That folder is gone. Choose it again with "Change folder".'); }
+    catch (e) { warn(e); if (e.name === 'NotFoundError') ui.say('folderGone'); }
     folderReady();
   }
   function folderReady() { tell({ type: 'change' }); tell({ type: 'go' }); }
@@ -270,7 +326,9 @@
   const pokes = () => new Promise((r) => { wake = r; setTimeout(r, 60000); });
   window.addEventListener('online', () => tell({ type: 'go' }));
 
-  class Refused extends Error {}       // trying again won't help
+  class Refused extends Error {        // trying again won't help
+    constructor(why, ...text) { super(why); this.text = text; }
+  }
   const isOffline = (e) => e.name === 'TypeError' || e.name === 'TimeoutError' || e.name === 'NetworkError' || e.busy;
 
   // One request, read as it arrives. Gives up when nothing comes for a while.
@@ -288,8 +346,8 @@
         headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}
       });
       if (res.status === 429 || res.status >= 500) throw Object.assign(new Error(`server busy (${res.status})`), { busy: true });
-      if (!res.ok) throw new Refused(res.status === 404 ? 'The site no longer has this video.' : `The site refused the download (${res.status}).`);
-      if (range && res.status !== 206) throw new Refused("The site didn't send the part that was asked for.");
+      if (!res.ok) throw new Refused(`HTTP ${res.status}`, ...(res.status === 404 ? ['gone'] : ['refused', res.status]));
+      if (range && res.status !== 206) throw new Refused("The site didn't send the part that was asked for.", 'badData');
       const parts = [];
       const reader = res.body.getReader();
       for (;;) {
@@ -318,7 +376,7 @@
     let total = 0;
     for (let at = from; at <= to;) {
       const r = await get(url, signal, [at, to], onBytes);
-      if (!r.size || r.size > to - at + 1) throw new Refused('The site sent the wrong amount of data.');
+      if (!r.size || r.size > to - at + 1) throw new Refused('The site sent the wrong amount of data.', 'badData');
       parts.push(...r.parts);
       at += r.size;
       total = r.total;
@@ -329,7 +387,7 @@
   async function makePlan(ep, signal) {
     if (!/\.m3u8(\?|$)/i.test(ep.id)) {
       const { total } = await get(ep.id, signal, [0, 15]);
-      if (!total) throw new Refused("The site doesn't say how big this video is.");
+      if (!total) throw new Refused("The site doesn't say how big this video is.", 'badData');
       return { kind: 'mp4', size: total, count: Math.ceil(total / PART) };
     }
     let url = ep.id, text = '';
@@ -348,8 +406,8 @@
       if (!next) break;
       url = new URL(next, url).href;
     }
-    if (/#EXT-X-KEY:(?!METHOD=NONE)|#EXT-X-SESSION-KEY/.test(text)) throw new Refused("This video is protected, so it can't be saved.");
-    if (/#EXT-X-(MAP|BYTERANGE)/.test(text) || !/#EXT-X-ENDLIST/.test(text)) throw new Refused("This kind of video can't be saved.");
+    if (/#EXT-X-KEY:(?!METHOD=NONE)|#EXT-X-SESSION-KEY/.test(text)) throw new Refused('protected', 'locked');
+    if (/#EXT-X-(MAP|BYTERANGE)/.test(text) || !/#EXT-X-ENDLIST/.test(text)) throw new Refused("This kind of video can't be saved.", 'format');
     const segs = [];
     let dur = 0, jump = false;
     for (const raw of text.split(/\r?\n/)) {
@@ -358,7 +416,7 @@
       else if (line.startsWith('#EXT-X-DISCONTINUITY') && !line.startsWith('#EXT-X-DISCONTINUITY-')) jump = true;
       else if (line && line[0] !== '#') { segs.push({ url: new URL(line, url).href, dur, jump }); jump = false; }
     }
-    if (!segs.length) throw new Refused('The site sent an empty video.');
+    if (!segs.length) throw new Refused('The site sent an empty video.', 'badData');
     return { kind: 'hls', segs, count: segs.length };
   }
 
@@ -378,7 +436,7 @@
         catch (e) {
           if (signal.aborted) throw signal.reason;
           if (!isOffline(e)) throw e;
-          show.note = navigator.onLine ? 'The site is slow to answer, trying again' : 'Waiting for the internet';
+          show.note = navigator.onLine ? 'slow' : 'offline';
           await Promise.race([sleep(Math.min(30000, 1500 * 2 ** n), signal),
             new Promise((r) => window.addEventListener('online', r, { once: true, signal }))]);
         }
@@ -429,11 +487,11 @@
             const r = plan.kind === 'hls'
               ? await get(plan.segs[i].url, signal, null, count)
               : await getRange(id, signal, at, at + length(i) - 1, count).catch((e) => { coming -= mine; mine = 0; throw e; });
-            if (plan.kind === 'mp4' && r.total && r.total !== plan.size) throw Object.assign(new Refused('The site replaced this video.'), { changed: true });
+            if (plan.kind === 'mp4' && r.total && r.total !== plan.size) throw Object.assign(new Refused('The site replaced this video.', 'damaged'), { changed: true });
             return r;
           });
           const blob = new Blob(got.parts);
-          if (!blob.size) throw new Refused('The site sent an empty piece of video.');
+          if (!blob.size) throw new Refused('The site sent an empty piece of video.', 'badData');
           const still = await tx(['eps', 'parts'], 'readwrite', async (s, p) => {
             const rec = await asked(s.get(id));
             if (!rec || rec.state !== 'downloading') return false;      // paused or removed
@@ -540,19 +598,17 @@
         const rec = await asked(s.get(ep.id));
         if (!rec) return;
         parts.delete(partsOf(ep.id)); plans.delete(ep.id);
-        s.put({ ...rec, bytes: 0, again: true, state: rec.again ? 'error' : 'queued', error: 'The download got damaged. Try again.' });
+        s.put({ ...rec, bytes: 0, again: true, state: rec.again ? 'error' : 'queued', error: ['damaged'] });
       });
       return;
     }
     if (ep.state === 'saving' && (e.name === 'NotAllowedError' || e.name === 'NotFoundError')) {
       // The folder was moved or deleted, or Chrome took the permission back
       const allowed = await folder.queryPermission({ mode: 'readwrite' }) === 'granted';
-      await patch(ep.id, (r) => ({ ...r, state: allowed ? 'error' : 'ready', error: "Couldn't find the folder. Choose it again, then try again." }));
+      await patch(ep.id, (r) => ({ ...r, state: allowed ? 'error' : 'ready', error: ['noFolder'] }));
       return;
     }
-    const text = e.name === 'QuotaExceededError' ? 'The disk is full. Make some space, then try again.'
-      : e instanceof Refused ? e.message
-      : `Something went wrong (${e.message}).`;
+    const text = e.name === 'QuotaExceededError' ? ['full'] : e instanceof Refused ? e.text : ['other', e.message];
     await patch(ep.id, (r) => ({ ...r, state: 'error', error: text }));
   }
 
@@ -647,7 +703,7 @@
           const type = (b[p + 2] >> 6) + 1, idx = (b[p + 2] >> 2) & 15;
           audio.ch = ((b[p + 2] & 1) << 2) | (b[p + 3] >> 6);
           audio.rate = RATES[idx];
-          if (!audio.rate) throw new Refused("The sound of this video can't be saved.");
+          if (!audio.rate) throw new Refused("The sound of this video can't be saved.", 'format');
           audio.config = [(type << 3) | (idx >> 1), ((idx & 1) << 7) | (audio.ch << 3)];
         }
         aOut.push(b.slice(p + head, p + len));
@@ -690,7 +746,7 @@
             const id = ((b[q + 1] & 31) << 8) | b[q + 2];
             if (b[q] === 0x1b && v < 0) v = id;
             else if (b[q] === 0x0f && a < 0) a = id;
-            else if (b[q] === 0x24) throw new Refused("This kind of video (HEVC) can't be saved yet.");
+            else if (b[q] === 0x24) throw new Refused("This kind of video (HEVC) can't be saved yet.", 'format');
           }
           if (v >= 0 && v !== video.pid) { finish(video.pid); video.pid = v; }
           if (a >= 0 && a !== audio.pid) { finish(audio.pid); audio.pid = a; }
@@ -755,7 +811,7 @@
     }
     finish(video.pid); finish(audio.pid);
     await flush();
-    if (!video.size.length || !video.sps || !video.pps) throw new Refused("No picture was found in this video, so it can't be saved.");
+    if (!video.size.length || !video.sps || !video.pps) throw new Refused('No picture was found in this video.', 'format');
 
     // Runs of the same value are stored once
     const runs = (n, at) => {
@@ -880,77 +936,115 @@
 
   // ---------------------------------------------------------------
   // 6. The panel on the site: what is downloading and what is saved
-  //    env: { closed(), act: {...} }
+  //    env: { t(key, ...values), lang(), name(text), closed(), act: {...} }
   // ---------------------------------------------------------------
+  const svg = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ICON = {
+    down: svg('<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>'),
+    done: svg('<path d="m5 13 4.5 4.5L19 7"/>', 2.6),
+    close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
+    pause: svg('<path d="M9 6v12M15 6v12"/>', 2.6),
+    resume: svg('<path d="M8 5.5v13l10.5-6.5z"/>'),
+    retry: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5V8H15"/>'),
+    folder: svg('<path d="M3.5 7.5v10a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2H12l-2-2.5H5.5a2 2 0 0 0-2 2z"/>'),
+    bin: svg('<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 11v5M13.8 11v5"/>', 1.8)
+  };
+
   function makeUi(root, env) {
+    const { t } = env;
     const CSS = `
-      :host, .gg-page { --bg:#f8f9fc; --fg:#252738; --card:#fff; --pink:#ef4470; --line:#e6e8f0; --soft:#eef0f5; --dim:#6b6f83; --tint:#fce8ee; --bad:#d32f2f; }
-      .gg-dark { --bg:#151515; --fg:#ededed; --card:#1e1e1e; --pink:#d9325c; --line:#333; --soft:#292929; --dim:#a3a3a3; --tint:#3a2028; --bad:#f16e6e; color-scheme:dark; }
-      .gg-page { position:fixed; inset:0; z-index:2147483000; overflow:auto; overscroll-behavior:contain; background:var(--bg); color:var(--fg);
-        font:15px/1.5 "Noto Sans Variable","Noto Sans",system-ui,"PingFang TC","Microsoft JhengHei",sans-serif; text-align:left; }
-      .gg-page[hidden], [hidden] { display:none !important; }
+      .gg-page { --bg:#f8f9fc; --fg:#252738; --card:#fff; --pink:#ef4470; --line:#e6e8f0; --soft:#eef0f5; --dim:#6b6f83; --tint:#fce8ee; --bad:#d32f2f; --good:#1f9565; }
+      .gg-dark { --bg:#151515; --fg:#ededed; --card:#1e1e1e; --pink:#d9325c; --line:#333; --soft:#292929; --dim:#a3a3a3; --tint:#3a2028; --bad:#f58a8a; --good:#4cc38a; color-scheme:dark; }
+      .gg-page { position:fixed; inset:0; z-index:2147483000; color:var(--fg); text-align:left;
+        font:14px/1.5 "Noto Sans Variable","Noto Sans","PingFang TC","PingFang SC","Microsoft JhengHei","Microsoft YaHei",system-ui,sans-serif; }
+      [hidden] { display:none !important; }
       * { box-sizing:border-box; }
-      .in { max-width:1160px; margin:0 auto; padding:0 24px 64px; }
-      .top { position:sticky; top:0; z-index:2; background:var(--bg); display:flex; align-items:center; gap:12px; padding:18px 0 14px; }
-      h1 { font-size:24px; line-height:1.25; margin:0; } h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
-      .dim { color:var(--dim); font-size:13px; } .grow { flex:1; min-width:0; }
+      svg { width:18px; height:18px; flex:none; display:block; }
+      .shade { position:absolute; inset:0; background:#0007; animation:fade .18s; }
+      .panel { position:absolute; top:12px; right:12px; bottom:12px; width:min(460px,calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden;
+        background:var(--bg); border:1px solid var(--line); border-radius:32px; outline:none; animation:slide .22s cubic-bezier(.2,.8,.3,1); }
+      @keyframes fade { from { opacity:0; } } @keyframes slide { from { opacity:0; transform:translateX(32px); } }
+      @media (prefers-reduced-motion:reduce) { .shade, .panel { animation:none; } }
+      .top { display:flex; align-items:center; gap:12px; padding:20px 16px 14px 24px; }
+      .scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:2px 16px 16px; }
+      .foot { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 24px; border-top:1px solid var(--line); background:var(--card); }
+      .foot:empty { display:none; } .foot svg { color:var(--dim); }
+      h1 { font-size:20px; line-height:1.3; font-weight:700; margin:0; } h2 { font-size:15px; line-height:1.4; font-weight:600; margin:0; overflow-wrap:anywhere; }
+      .dim { color:var(--dim); font-size:12px; } .grow { flex:1; min-width:0; }
+      .cut { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       button { font:inherit; font-size:13px; font-weight:500; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:999px;
-        min-height:36px; padding:6px 14px; cursor:pointer; white-space:nowrap; }
-      button:hover { border-color:var(--pink); } button:focus-visible { outline:3px solid var(--pink); outline-offset:2px; }
-      button.main { background:var(--pink); border-color:var(--pink); color:#fff; } button.plain { background:none; border-color:transparent; color:var(--dim); }
-      button.plain:hover { background:var(--soft); }
-      .card { background:var(--card); border:1px solid var(--line); border-radius:24px; padding:18px 20px; margin-bottom:16px; }
-      .note { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; background:var(--tint); border-color:transparent; }
-      .note p { margin:2px 0 0; } .note .grow { min-width:240px; }
-      .job { display:grid; grid-template-columns:1fr auto; gap:4px 12px; align-items:center; padding:10px 0; border-top:1px solid var(--line); }
-      .job:first-of-type { border-top:0; } .job .btns { grid-row:1/3; grid-column:2; display:flex; gap:4px; }
-      .job b { font-weight:600; overflow-wrap:anywhere; }
-      .bar { height:5px; border-radius:9px; background:var(--soft); overflow:hidden; margin-top:4px; } .bar i { display:block; height:100%; background:var(--pink); border-radius:9px; }
+        height:36px; padding:0 14px; cursor:pointer; white-space:nowrap; flex:none; transition:background .15s,border-color .15s,color .15s; }
+      button:hover { border-color:var(--pink); color:var(--pink); } button:focus-visible { outline:2px solid var(--pink); outline-offset:2px; }
+      button.main { background:var(--pink); border-color:var(--pink); color:#fff; } button.main:hover { filter:brightness(1.07); color:#fff; }
+      button.plain { background:none; border-color:transparent; color:var(--dim); padding:0 10px; } button.plain:hover { background:var(--soft); color:var(--fg); }
+      button.icon { width:36px; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+      .card { background:var(--card); border:1px solid var(--line); border-radius:24px; padding:16px; margin-bottom:12px; }
+      .head { display:flex; align-items:flex-start; gap:8px; margin-bottom:12px; } .head .btns { margin:-6px -6px 0 0; }
+      .btns { display:flex; align-items:center; gap:2px; }
+      .note { background:var(--tint); border-color:transparent; padding:18px 20px; } .note p { margin:6px 0 14px; color:var(--fg); font-size:13px; opacity:.85; }
+      .note .btns { gap:8px; }
+      .tip { margin:0 0 4px; } .group { font-size:13px; font-weight:600; padding:12px 0 2px; border-top:1px solid var(--line); margin-top:8px; overflow-wrap:anywhere; }
+      .group small { font-size:12px; font-weight:400; color:var(--dim); margin-left:6px; white-space:nowrap; }
+      .job { display:flex; align-items:center; gap:12px; min-height:44px; padding:3px 0; margin-right:-6px; }
+      .job b { flex:none; min-width:36px; max-width:120px; font-weight:600; font-size:14px; font-variant-numeric:tabular-nums; }
+      .job .dim { display:block; font-variant-numeric:tabular-nums; }
+      .bar { height:4px; border-radius:9px; background:var(--soft); overflow:hidden; margin-top:5px; } .bar i { display:block; height:100%; width:0; background:var(--pink); border-radius:9px; transition:width .3s; }
       .err { color:var(--bad); }
-      .head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-bottom:12px; }
-      .eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; }
-      .ep { display:flex; align-items:center; justify-content:center; min-height:36px; min-width:0; padding:6px 10px; font-size:13px; font-weight:500;
+      .eps { display:grid; grid-template-columns:repeat(auto-fill,minmax(76px,1fr)); gap:8px; }
+      .ep { display:flex; align-items:center; justify-content:center; gap:4px; height:36px; min-width:0; padding:0 10px; font-size:13px; font-weight:500; line-height:1;
         background:var(--bg); border:1px solid var(--line); border-radius:999px; }
-      .ep small { color:var(--dim); font-size:11px; margin-left:4px; }
-      .ep.del { border-color:var(--bad); color:var(--bad); } .src { flex-basis:100%; }
-      .empty { text-align:center; padding:56px 20px; } .empty p { max-width:460px; margin:8px auto 0; }
-      .toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); max-width:min(560px,90vw); background:var(--fg); color:var(--bg); border-radius:16px; padding:10px 18px; z-index:3; }
-      @media (max-width:640px) { .in { padding:0 14px 48px; } .top { flex-wrap:wrap; } h1 { font-size:20px; } }`;
+      .ep svg { width:13px; height:13px; } .source { margin:12px 0 6px; } .head + .source { margin-top:0; }
+      .ep.del { border-color:var(--bad); color:var(--bad); } .ep.del:hover { background:var(--bad); color:var(--card); }
+      .empty { text-align:center; padding:72px 24px; } .empty svg { width:40px; height:40px; margin:0 auto 14px; color:var(--dim); } .empty p { margin:6px 0 0; font-size:13px; }
+      .toast { position:absolute; left:16px; right:16px; bottom:72px; background:var(--fg); color:var(--bg); border-radius:18px; padding:12px 18px; font-size:13px; z-index:3; }
+      @media (max-width:560px) { .panel { inset:auto 0 0 0; width:100%; height:88%; border-radius:28px 28px 0 0; border-width:1px 0 0; animation-name:rise; } .top { padding-left:20px; } }
+      @keyframes rise { from { opacity:0; transform:translateY(48px); } }`;
     const el = (tag, props, ...kids) => {
       const n = document.createElement(tag);
       for (const k in props || {}) {
         if (k === 'on') n.addEventListener('click', props.on);
+        else if (k === 'icon') n.innerHTML = ICON[props.icon];
         else if (k in n && k !== 'style') n[k] = props[k];
         else n.setAttribute(k, props[k]);
       }
       n.append(...kids.filter((x) => x !== null && x !== undefined && x !== false));
       return n;
     };
+    const iconButton = (icon, label, on) => el('button', { className: 'plain icon', icon, title: label, 'aria-label': label, on });
     const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(b ? 1 : 0, Math.round(b / 1e6)) + ' MB';
-    const time = (s) => s > 3600 ? Math.floor(s / 3600) + ' h ' + Math.round(s % 3600 / 60) + ' min' : s > 60 ? Math.round(s / 60) + ' min' : 'under a minute';
-    const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-    const focused = () => root.activeElement || document.activeElement;
-    const page = el('div', { className: 'gg-page', role: 'dialog', 'aria-label': 'Downloaded episodes', tabIndex: -1 });
-    const top = el('div', { className: 'top' });
+    const time = (s) => {
+      const min = Math.round(s / 60);
+      return min >= 60 ? t('hours', Math.floor(min / 60), min % 60) : min ? t('minutes', min) : t('seconds');
+    };
+    const page = el('div', { className: 'gg-page' });
+    const panel = el('div', { className: 'panel', role: 'dialog', 'aria-modal': 'true', tabIndex: -1 });
+    const top = el('div', { className: 'top' }), foot = el('div', { className: 'foot' });
     const notes = el('div'), work = el('div'), shows = el('div');
-    const body = el('div', {}, notes, work, shows);
-    page.append(el('div', { className: 'in' }, top, body));
+    panel.append(top, el('div', { className: 'scroll' }, notes, work, shows), foot);
+    page.append(el('div', { className: 'shade', on: () => close() }), panel);
     root.append(el('style', { textContent: CSS }), page);
     page.hidden = true;
 
     let data = { eps: [], jobs: [], folder: '', access: 'granted' };
     let removing = null, sure = null, toast = null;
 
-    // A button that must be clicked twice
-    const twice = (id, label, ask, go, cls) => el('button', {
-      className: sure === id ? 'main' : cls || '',
-      on: () => { if (sure === id) { sure = null; go(); } else { sure = id; setTimeout(() => { if (sure === id) { sure = null; render(); } }, 4000); } render(); }
-    }, sure === id ? ask : label);
+    // A button that must be clicked twice. Until the first click it can be just an icon.
+    const twice = (id, label, ask, go, icon) => {
+      const click = () => {
+        if (sure === id) { sure = null; go(); }
+        else { sure = id; setTimeout(() => { if (sure === id) { sure = null; render(); } }, 4000); }
+        render();
+      };
+      return sure === id ? el('button', { className: 'main', on: click }, ask)
+        : icon ? iconButton(icon, label, click) : el('button', { className: 'plain', on: click }, label);
+    };
 
-    const epPill = (e, sources) => {
+    const epPill = (e) => {
       const del = removing === e.vod;
-      return el(del ? 'button' : 'span', del ? { className: 'ep del', title: `Delete ${e.name} from the folder`, on: () => env.act.remove(e.id) }
-        : { className: 'ep', title: `${e.path.join(' / ')} (${size(e.size)})` }, (del ? '✕ ' : '') + e.name, sources ? el('small', {}, e.source) : null);
+      const n = el(del ? 'button' : 'span', del ? { className: 'ep del', icon: 'close', title: t('deleteOne', e.name), 'aria-label': t('deleteOne', e.name), on: () => env.act.remove(e.id) }
+        : { className: 'ep', title: `${e.path.join(' / ')} (${size(e.size)})` });
+      n.append(el('span', { className: 'cut' }, env.name(e.name)));
+      return n;
     };
     const inOrder = (vod) => data.eps.filter((e) => e.vod === vod).sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : a.order - b.order);
 
@@ -959,75 +1053,86 @@
       const L = j.live || {};
       const left = L.speed > 1000 && L.size ? (L.size - L.bytes) / L.speed : 0;
       if (j.state === 'downloading') {
-        return L.note || [L.size ? `${size(L.bytes)} of ${size(L.size)}` : size(j.bytes || 0),
-          L.speed > 1000 ? (L.speed / 1e6).toFixed(1) + ' MB/s' : '', left ? time(left) + ' left' : ''].filter(Boolean).join(' · ');
+        return L.note ? t(L.note) : [L.size ? `${size(L.bytes)} / ${size(L.size)}` : size(j.bytes || 0),
+          L.speed > 1000 ? (L.speed / 1e6).toFixed(1) + ' MB/s' : '', left ? time(left) : ''].filter(Boolean).join(' · ');
       }
-      if (j.state === 'queued') return 'Waiting its turn';
-      if (j.state === 'paused') return 'Paused' + (j.bytes ? ` · ${size(j.bytes)} so far` : '');
-      if (j.state === 'error') return j.error || "Didn't work";
-      return data.access === 'granted' ? 'Saving to the folder'
-        : `Downloaded. ${data.access === 'none' ? 'Choose a' : 'Allow the'} folder to save it`;
+      if (j.state === 'queued') return t('queued');
+      if (j.state === 'paused') return t('paused') + (j.bytes ? ` · ${size(j.bytes)}` : '');
+      if (j.state === 'error') return errorText(j.error);
+      return t(data.access === 'granted' ? 'saving' : data.access === 'none' ? 'readyChoose' : 'readyAllow');
     }
     function jobRow(j) {
       const text = el('span', { className: 'dim' + (j.state === 'error' ? ' err' : '') });
       const fill = el('i');
       moving.set(j.id, { text, fill });
       return el('div', { className: 'job' },
-        el('b', {}, `${j.show} · ${j.name}${j.several ? ` (${j.source})` : ''}`),
+        el('b', { className: 'cut', title: j.name }, env.name(j.name)),
+        el('div', { className: 'grow' }, text, j.state === 'downloading' && el('div', { className: 'bar' }, fill)),
         el('div', { className: 'btns' },
-          /queued|downloading/.test(j.state) && el('button', { className: 'plain', on: () => env.act.pause([j.id]) }, 'Pause'),
-          /paused|error/.test(j.state) && el('button', { className: 'plain', on: () => env.act.resume([j.id]) }, j.state === 'error' ? 'Try again' : 'Resume'),
-          j.state !== 'saving' && twice('x' + j.id, 'Cancel', 'Cancel?', () => env.act.remove(j.id), 'plain')),
-        el('div', {}, text, j.state === 'downloading' && el('div', { className: 'bar' }, fill)));
+          /queued|downloading/.test(j.state) && iconButton('pause', t('pause'), () => env.act.pause([j.id])),
+          j.state === 'paused' && iconButton('resume', t('resume'), () => env.act.resume([j.id])),
+          j.state === 'error' && iconButton('retry', t('retry'), () => env.act.resume([j.id])),
+          j.state !== 'saving' && twice('x' + j.id, t('cancel'), t('cancelSure'), () => env.act.remove(j.id), 'close')));
+    }
+    // Episodes of one show together, in the order they will be downloaded
+    function jobRows(jobs) {
+      const groups = new Map();
+      for (const j of jobs) {
+        const k = j.vod + '|' + j.source;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(j);
+      }
+      return [...groups.values()].flatMap((g) => [
+        el('div', { className: 'group' }, env.name(g[0].show), g[0].several ? el('small', {}, env.name(g[0].source)) : null), ...g.map(jobRow)]);
     }
 
-    // Each part of the page is only rebuilt when something in it changed, so a button
+    // Each part of the panel is only rebuilt when something in it changed, so a button
     // isn't replaced under the mouse every time the progress moves.
     const moving = new Map();      // download -> the text and bar that move
     const shown = new Map();
+    const labelOf = (b) => b.getAttribute('aria-label') || b.textContent;
     function part(box, key, build) {
-      const now = JSON.stringify(key);
+      const now = JSON.stringify([env.lang(), key]);
       if (shown.get(box) === now) return;
       shown.set(box, now);
-      const f = focused();
-      const label = f && box.contains(f) ? f.textContent : null;
+      const f = root.activeElement;
+      const label = f && box.contains(f) ? labelOf(f) : null;
       box.replaceChildren(...build().filter(Boolean));
-      if (label !== null) {
-        const b = [...box.querySelectorAll('button')].find((x) => x.textContent === label);
-        (b || page).focus({ preventScroll: true });
-      }
+      if (label !== null) ([...box.querySelectorAll('button')].find((x) => labelOf(x) === label) || panel).focus({ preventScroll: true });
     }
+    const names = (list) => list.map((e) => [env.name(e.show), env.name(e.name), e.source && env.name(e.source)]);
 
     function render() {
       if (page.hidden) return;
-      const { access } = data;
+      const { access, jobs } = data;
       const total = data.eps.reduce((n, e) => n + (e.size || 0), 0);
-      part(top, [data.eps.length, total, data.folder, access], () => [
-        el('div', { className: 'grow' }, el('h1', {}, 'Downloaded'),
-          el('div', { className: 'dim' }, data.eps.length ? `${plural(data.eps.length, 'episode')} · ${size(total)}` : 'Nothing saved yet',
-            data.folder ? ` · in the folder "${data.folder}"` : '')),
-        data.folder && access === 'granted' && el('button', { on: env.act.choose }, 'Change folder'),
-        el('button', { on: close }, 'Close')
+      panel.setAttribute('aria-label', t('downloaded'));
+      page.lang = env.lang();
+      part(top, [data.eps.length, total], () => [
+        el('div', { className: 'grow' }, el('h1', {}, t('downloaded')),
+          el('div', { className: 'dim' }, data.eps.length ? t('count', data.eps.length, size(total)) : t('nothing'))),
+        iconButton('close', t('close'), close)
       ]);
+      part(foot, [data.folder, access], () => data.folder && access === 'granted' ? [
+        el('span', { icon: 'folder' }), el('div', { className: 'grow cut dim', title: data.folder }, t('inFolder', data.folder)),
+        el('button', { className: 'plain', on: env.act.choose }, t('change'))
+      ] : []);
       part(notes, [access, data.folder], () => [
-        access === 'none' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, 'Choose where episodes go'),
-          el('p', { className: 'dim' }, 'Make a new folder, for example "Anime" inside Movies or Videos. Chrome doesn\'t accept the whole Documents, Downloads or Desktop folder, only a folder inside them.')),
-        el('button', { className: 'main', on: env.act.choose }, 'Choose folder')),
-        access === 'prompt' && el('div', { className: 'card note' }, el('div', { className: 'grow' }, el('h2', {}, `Let the site use "${data.folder}" again`),
-          el('p', { className: 'dim' }, 'Pick "Allow on every visit" and Chrome won\'t ask again.')),
-        el('button', { on: env.act.choose }, 'Change folder'), el('button', { className: 'main', on: env.act.allow }, 'Allow'))
+        access === 'none' && el('div', { className: 'card note' }, el('h2', {}, t('chooseTitle')), el('p', {}, t('chooseText')),
+          el('div', { className: 'btns' }, el('button', { className: 'main', on: env.act.choose }, t('choose')))),
+        access === 'prompt' && el('div', { className: 'card note' }, el('h2', {}, t('allowTitle', data.folder)), el('p', {}, t('allowText')),
+          el('div', { className: 'btns' }, el('button', { className: 'main', on: env.act.allow }, t('allow')), el('button', { on: env.act.choose }, t('chooseOther'))))
       ]);
-      const jobs = data.jobs;
-      part(work, [access, sure, jobs.map((j) => [j.id, j.state, j.error])], () => {
+      part(work, [access, sure, names(jobs), jobs.map((j) => [j.id, j.state, j.error])], () => {
         moving.clear();
         const run = jobs.filter((j) => /queued|downloading/.test(j.state)), held = jobs.filter((j) => /paused|error/.test(j.state));
         return [jobs.length > 0 && el('div', { className: 'card' },
-          el('div', { className: 'head' }, el('h2', { className: 'grow' }, 'Downloading'),
-            run.length > 1 && el('button', { className: 'plain', on: () => env.act.pause(run.map((j) => j.id)) }, 'Pause all'),
-            held.length > 1 && el('button', { className: 'plain', on: () => env.act.resume(held.map((j) => j.id)) }, 'Resume all'),
-            jobs.length > 1 && twice('all', 'Cancel all', 'Cancel all?', () => env.act.cancelAll(), 'plain'),
-            el('div', { className: 'dim src' }, 'Keep a tab of the site open. If you close it, the download carries on next time.')),
-          ...jobs.map(jobRow))];
+          el('div', { className: 'head', style: 'margin-bottom:0' }, el('h2', { className: 'grow' }, t('downloading')),
+            jobs.length > 1 && el('div', { className: 'btns' },
+              run.length > 0 && el('button', { className: 'plain', on: () => env.act.pause(run.map((j) => j.id)) }, t('pauseAll')),
+              !run.length && held.length > 0 && el('button', { className: 'plain', on: () => env.act.resume(held.map((j) => j.id)) }, t('resumeAll')),
+              twice('all', t('cancelAll'), t('cancelAllSure'), () => env.act.cancelAll()))),
+          el('p', { className: 'dim tip' }, t('keepOpen')), ...jobRows(jobs))];
       });
       for (const j of jobs) {
         const m = moving.get(j.id);
@@ -1036,7 +1141,7 @@
         if (m.text.textContent !== text) m.text.textContent = text;
         m.fill.style.width = (j.live ? j.live.share * 100 : 0) + '%';
       }
-      part(shows, [access, removing, sure, data.eps, !jobs.length], () => {
+      part(shows, [access, removing, sure, data.eps, names(data.eps), !jobs.length], () => {
         const newest = {};
         for (const e of data.eps) newest[e.vod] = Math.max(newest[e.vod] || 0, e.savedAt || 0);
         const cards = Object.keys(newest).sort((a, b) => newest[b] - newest[a]).map((vod) => {
@@ -1044,47 +1149,57 @@
           const several = new Set(all.map((e) => e.source)).size > 1;
           const may = access === 'granted', on = removing === vod;
           return el('div', { className: 'card' },
-            el('div', { className: 'head' }, el('h2', { className: 'grow' }, all[0].show),
-              may && on && twice('v' + vod, 'Delete all', `Delete all ${all.length}?`, () => { removing = null; env.act.removeShow(vod); }),
-              may && el('button', { className: 'plain', on: () => { removing = on ? null : vod; render(); } }, on ? 'Done' : 'Delete…'),
-              el('div', { className: 'dim src' }, `${plural(all.length, 'episode')} · ${size(all.reduce((n, e) => n + (e.size || 0), 0))}`)),
-            el('div', { className: 'eps' }, ...all.map((e) => epPill(e, several))));
+            el('div', { className: 'head' },
+              el('div', { className: 'grow' }, el('h2', {}, env.name(all[0].show)), el('div', { className: 'dim' }, t('count', all.length, size(all.reduce((n, e) => n + (e.size || 0), 0))))),
+              may && el('div', { className: 'btns' },
+                on && twice('v' + vod, t('deleteAll'), t('deleteAllSure', all.length), () => { removing = null; env.act.removeShow(vod); }),
+                on ? el('button', { className: 'plain', on: () => { removing = null; render(); } }, t('finish'))
+                  : iconButton('bin', t('delete'), () => { removing = vod; render(); }))),
+            ...[...new Set(all.map((e) => e.source))].flatMap((source) => [several && el('div', { className: 'dim source' }, env.name(source)),
+              el('div', { className: 'eps' }, ...all.filter((e) => e.source === source).map(epPill))]));
         });
         if (!cards.length && !jobs.length) {
-          cards.push(el('div', { className: 'card empty' }, el('h2', {}, 'No episodes yet'),
-            el('p', { className: 'dim' }, 'Open a show and click the arrow on an episode to download it.')));
+          cards.push(el('div', { className: 'empty', icon: 'down' }, el('h2', {}, t('emptyTitle')), el('p', { className: 'dim' }, t('emptyText'))));
         }
         return cards;
       });
     }
 
     // While the panel is open, keys don't reach the site's player behind it.
-    // Tab, Enter and so on still do their normal thing.
+    // Enter and so on still do their normal thing, and Tab stays in the panel.
     window.addEventListener('keydown', (ev) => {
       if (page.hidden || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === 'Escape') { close(); ev.preventDefault(); }
+      if (ev.key === 'Tab') {
+        const all = [...panel.querySelectorAll('button')];
+        const at = all.indexOf(root.activeElement);
+        if (at < 0 || at === (ev.shiftKey ? 0 : all.length - 1)) { all[ev.shiftKey ? all.length - 1 : 0].focus(); ev.preventDefault(); }
+      }
       ev.stopImmediatePropagation();
     }, true);
 
-    function say(text) {
+    function say(...text) {
       if (toast) toast.remove();
-      const t = toast = el('div', { className: 'toast', role: 'status' }, text);
-      page.append(t);
-      setTimeout(() => t.remove(), 7000);
+      const n = toast = el('div', { className: 'toast', role: 'status' }, t(...text));
+      panel.append(n);
+      setTimeout(() => n.remove(), 7000);
     }
-    let before = '';
+    const html = document.documentElement;
+    let before = null;
     function open() {
       if (!page.hidden) return;
-      before = document.documentElement.style.overflow;
-      document.documentElement.style.overflow = 'hidden';
+      before = [html.style.overflow, html.style.scrollbarGutter];
+      if (window.innerWidth > html.clientWidth) html.style.scrollbarGutter = 'stable';   // so the page doesn't jump sideways
+      html.style.overflow = 'hidden';
       page.hidden = false;
       render();
-      page.focus({ preventScroll: true });
+      panel.focus({ preventScroll: true });
     }
     function close() {
+      if (page.hidden) return;
       removing = sure = null;
       page.hidden = true;
-      document.documentElement.style.overflow = before;
+      [html.style.overflow, html.style.scrollbarGutter] = before;
       env.closed();
     }
     return {
@@ -1100,7 +1215,20 @@
   // ---------------------------------------------------------------
   const host = document.createElement('div');
   host.id = 'gg-offline';
+  // The site shows names in the language you picked by converting all text on its pages.
+  // Names from its server are in one script only, so they are put where the site converts
+  // them (inside our element, where they aren't visible) and read back from there.
+  const names = new Map();
+  function nameOf(text) {
+    if (!/[\u3400-\u9fff]/.test(text)) return text;
+    let n = names.get(text);
+    if (!n) { names.set(text, n = document.createElement('span')); n.textContent = text; host.append(n); }
+    return n.textContent;
+  }
+  new MutationObserver(() => { draw(); scan(); }).observe(host, { childList: true, characterData: true, subtree: true });
+
   const ui = makeUi(host.attachShadow({ mode: 'open' }), {
+    t, lang, name: nameOf,
     closed: () => draw(),
     act: {
       choose: () => chooseFolder(),
@@ -1113,7 +1241,7 @@
     }
   });
   const theme = () => ui.dark(document.documentElement.classList.contains('dark'));
-  new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(() => { theme(); draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'lang'] });
   theme();
 
   async function setState(ids, from, to) {
@@ -1153,7 +1281,7 @@
           } catch (x) { /* already gone */ }
         }
       }
-    } catch (e) { warn(e); ui.say(`Couldn't delete it: ${e.message}`); }
+    } catch (e) { warn(e); ui.say('cantDelete', e.message); }
     tell({ type: 'change' });
     tell({ type: 'go' });
   }
@@ -1174,7 +1302,7 @@
   async function openPanel() {
     ui.open();
     await refresh();
-    if (access === 'granted') checkFiles().catch((e) => { warn(e); if (e.name === 'NotFoundError') ui.say('The folder is gone. Choose it again with "Change folder".'); });
+    if (access === 'granted') checkFiles().catch((e) => { warn(e); if (e.name === 'NotFoundError') ui.say('folderGone'); });
   }
 
   // ---------------------------------------------------------------
@@ -1197,7 +1325,7 @@
         const url = at < 0 ? part : part.slice(at + 1).split('$')[0];
         if (!/^https?:\/\//i.test(url)) return null;
         return {
-          id: url, vod: String(vod), show: info.vod_name || `Show ${vod}`,
+          id: url, vod: String(vod), show: info.vod_name || `GiriGiri ${vod}`,
           name: at < 0 ? String(i + 1) : part.slice(0, at).trim(), order: i,
           source: LANG[from[n]] || from[n] || String(n + 1), several: lists.length > 1
         };
@@ -1210,46 +1338,41 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    .gg-off-ep { position:relative; }
-    .gg-off-b { position:absolute; right:5px; top:50%; width:24px; height:24px; margin-top:-12px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    .gg-off-ep { position:relative; padding-left:8px !important; padding-right:30px !important; }
+    .gg-off-b { position:absolute; right:6px; top:50%; width:24px; height:24px; margin-top:-12px; border-radius:50%; display:flex; align-items:center; justify-content:center;
       cursor:pointer; color:var(--muted-foreground,#6b6f83); font:700 11px/1 system-ui,sans-serif; --p:0; }
-    [aria-current=true] > .gg-off-b { color:inherit; }
     .gg-off-b:hover, .gg-off-b:focus-visible { background:var(--primary,#ef4470); color:#fff; outline:none; }
     .gg-off-b svg { width:14px; height:14px; pointer-events:none; }
     .gg-off-b[data-s=done] { color:#23a26d; } .gg-off-b[data-s=done]:hover { color:#fff; }
     .gg-off-b[data-s=error] { color:var(--destructive,#d32f2f); }
+    [aria-current=true] > .gg-off-b { color:#fff !important; } [aria-current=true] > .gg-off-b:hover { background:#fff3; }
     .gg-off-b[data-s=busy]::before { content:""; position:absolute; inset:2px; border-radius:50%;
       background:conic-gradient(var(--primary,#ef4470) calc(var(--p)*1%), var(--border,#ddd) 0); -webkit-mask:radial-gradient(circle,#0000 6.5px,#000 7px); mask:radial-gradient(circle,#0000 6.5px,#000 7px); }
     [aria-current=true] > .gg-off-b[data-s=busy]::before { background:conic-gradient(#fff calc(var(--p)*1%), #fff6 0); }
     .gg-off-row { display:flex; justify-content:flex-end; margin-bottom:10px; }
-    .gg-off-all, .gg-off-top { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border,#e6e8f0); border-radius:999px; background:var(--card,#fff); color:var(--foreground,#252738);
-      font-size:12px; font-weight:500; line-height:1; padding:0 12px; height:36px; cursor:pointer; white-space:nowrap; flex-shrink:0; }
-    .gg-off-all:hover, .gg-off-top:hover { color:var(--primary,#ef4470); border-color:var(--primary,#ef4470); }
+    .gg-off-all, .gg-off-top { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border,#e6e8f0); border-radius:999px; background:var(--background,#f8f9fc); color:var(--foreground,#252738);
+      font-size:12px; font-weight:500; line-height:1; padding:0 14px 0 12px; height:36px; cursor:pointer; white-space:nowrap; flex-shrink:0; transition:color .15s,border-color .15s; }
+    .gg-off-top { border-color:transparent; background:var(--muted,#eef0f5); padding:0 12px; }
+    .gg-off-all:hover, .gg-off-top:hover, .gg-off-all:focus-visible, .gg-off-top:focus-visible { color:var(--primary,#ef4470); border-color:var(--primary,#ef4470); outline:none; }
     .gg-off-all svg, .gg-off-top svg { width:16px; height:16px; }
     .gg-off-top b { background:var(--primary,#ef4470); color:#fff; border-radius:99px; font-size:11px; padding:3px 7px; }
     .gg-off-top.gg-off-loose { position:fixed; left:16px; bottom:76px; z-index:60; }
     @media (max-width:767px) { .gg-off-top span { display:none; } }`;
-  const ICON = {
-    down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>',
-    done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4.5 4.5L19 7"/></svg>'
-  };
   const badges = new WeakMap();   // download button -> episode
   const rows = new WeakMap();     // "Download all" button -> episodes
 
   const topButton = document.createElement('button');
   topButton.type = 'button';
   topButton.className = 'gg-off-top';
-  topButton.innerHTML = ICON.down + '<span>Downloaded</span><b hidden></b>';
-  topButton.title = 'Episodes saved on this computer';
-  topButton.setAttribute('aria-label', 'Downloaded episodes');
+  topButton.innerHTML = ICON.down + '<span></span><b hidden></b>';
 
   function setBadge(b, ep) {
     const rec = eps.get(ep.id);
     const L = live.get(ep.id);
     const s = !rec ? 'none' : rec.state === 'done' ? 'done' : rec.state === 'error' ? 'error' : 'busy';
     const share = rec && /ready|saving/.test(rec.state) ? 100 : L ? Math.round(L.share * 100) : 0;
-    const text = { none: `Download ${ep.name}`, done: `${ep.name} is downloaded`, error: `${ep.name} didn't download. ${rec && rec.error} Click to try again`,
-      busy: `${ep.name}: ${rec && rec.state === 'paused' ? 'paused' : rec && rec.state === 'queued' ? 'waiting its turn' : share + '%'}` }[s];
+    const text = s === 'none' ? t('get', ep.name) : s === 'done' ? t('got', ep.name) : s === 'error' ? t('failed', ep.name, errorText(rec.error))
+      : t('busy', ep.name, rec.state === 'paused' ? t('paused') : rec.state === 'queued' ? t('queued') : share + '%');
     const now = s + share + text;
     if (b.dataset.now === now) return;
     b.dataset.now = now;
@@ -1262,8 +1385,8 @@
   function setRow(b, list) {
     const left = list.filter((e) => !eps.has(e.id) || /paused|error/.test(eps.get(e.id).state)).length;
     b.parentElement.hidden = false;
-    const text = b.dataset.sure ? `Download ${left} episodes? Click again` : left ? (left === list.length ? `Download all ${left}` : `Download the other ${left}`)
-      : list.every((e) => eps.get(e.id).state === 'done') ? 'All downloaded' : 'All in the list';
+    const text = b.dataset.sure ? t('allSure', left) : left ? t(left === list.length ? 'all' : 'others', left)
+      : t(list.every((e) => eps.get(e.id).state === 'done') ? 'allGot' : 'allBusy');
     if (b.dataset.now !== text) { b.dataset.now = text; b.innerHTML = ICON[left ? 'down' : 'done'] + '<span></span>'; b.lastChild.textContent = text; }
   }
 
@@ -1278,6 +1401,7 @@
       const right = bar && bar.lastElementChild;
       const place = right && right.tagName === 'DIV' ? right : document.body;
       if (topButton.parentElement !== place) { topButton.classList.toggle('gg-off-loose', place === document.body); place.prepend(topButton); }
+      draw();
       const m = /^\/(?:play|detail)\/(\d+)/.exec(location.pathname);
       if (!m) return;
       let sources;
@@ -1303,7 +1427,9 @@
       if (link) index = +link[1];
       const label = (item.title || item.textContent).trim();
       let ep = from[link ? +link[2] : i];
-      if (!ep || ep.name !== label) ep = from.find((x) => x && x.name === label);
+      // The site shows names converted to the language you picked
+      const same = (x) => x && (x.name === label || nameOf(x.name) === label);
+      if (!link && !same(ep)) ep = from.find(same);
       let b = [...item.children].find((c) => c.classList.contains('gg-off-b'));
       if (!ep) { if (b) b.remove(); return; }
       if (!b) {
@@ -1363,7 +1489,7 @@
   for (const type of ['click', 'keydown', 'pointerdown', 'mousedown', 'auxclick']) window.addEventListener(type, onButton, true);
 
   function start(list) {
-    add(list).catch((e) => { warn(e); ui.open(); ui.say(`Couldn't start the download: ${e.message}`); });
+    add(list).catch((e) => { warn(e); ui.open(); ui.say('cantStart', e.message); });
     // The first time, or when Chrome wants to be asked again: say what is needed
     if (access !== 'granted') openPanel();
   }
@@ -1375,9 +1501,16 @@
       drawing = 0;
       const all = [...eps.values()];
       const jobs = all.filter((e) => e.state !== 'done').sort(byTurn);
-      const count = topButton.lastChild;
+      const count = topButton.lastChild, name = topButton.children[1];
+      if (topButton.dataset.now !== lang()) {
+        topButton.dataset.now = lang();
+        name.textContent = t('downloaded');
+        topButton.title = t('topTitle');
+        topButton.setAttribute('aria-label', t('downloaded'));
+        count.title = t('still');
+      }
       const text = jobs.length ? String(jobs.length) : '';
-      if (count.textContent !== text) { count.textContent = text; count.hidden = !text; count.title = 'Still downloading'; }
+      if (count.textContent !== text) { count.textContent = text; count.hidden = !text; }
       for (const b of document.querySelectorAll('.gg-off-b')) { const ep = badges.get(b); if (ep) setBadge(b, ep); }
       for (const b of document.querySelectorAll('.gg-off-all')) { const l = rows.get(b); if (l) setRow(b, l); }
       if (ui.isOpen()) {
