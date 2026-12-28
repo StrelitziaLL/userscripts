@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @description  Everything for ani.girigirilove.com in one script: blocks ads and pop-ups, skips the region block, opens links in the same tab, loads videos faster, skips openings and downloads episodes. Each part can be switched off in the Violentmonkey menu.
@@ -16,7 +16,9 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.0: the six GiriGiri scripts in one file. What each part does is explained above it:
+/* 1.1: the 影片加速 switch in the Violentmonkey menu now turns the whole part off, round button
+   included. The switch in its panel still pauses it.
+   1.0: the six GiriGiri scripts in one file. What each part does is explained above it:
      1. regionBlock   gets past the region check
      2. adBlocker     blocks ads and pop-ups
      3. sameTab       opens the site's links in the tab you're in
@@ -56,7 +58,6 @@ const PARTS = [
 ];
 // Parts can add their own lines: { after: name of a part, text(), on() (for a switch), click() }
 const extras = [];
-const live = {};                         // parts that switch without a reload: name -> { on(), click() }
 const menuIds = [];
 
 function drawMenu() {
@@ -66,8 +67,7 @@ function drawMenu() {
   const box = (on) => on ? '✅ ' : '⬜ ';
   for (const [name, tw, cn] of PARTS) {
     if (blockPage && name !== 'region') continue;
-    const now = live[name];
-    line(box(now ? now.on() : !off[name]) + say(tw, cn), now ? now.click : () => flip(name));
+    line(box(!off[name]) + say(tw, cn), () => flip(name));
     for (const x of extras) if (x.on && x.after === name) line('　' + box(x.on()) + x.text(), x.click);
   }
   for (const x of extras) if (!x.on) line(x.text(), x.click);
@@ -77,6 +77,13 @@ function flip(name) {
   const now = GM_getValue('off', {});    // another tab may have changed it since
   if (off[name]) delete now[name]; else now[name] = true;
   GM_setValue('off', now);
+  // Switching the speed-up on also ends a pause made in its panel
+  if (name === 'fastVideo' && off[name]) {
+    try {
+      const saved = JSON.parse(W.localStorage.getItem('ggFastVideo.settings')) || {};
+      W.localStorage.setItem('ggFastVideo.settings', JSON.stringify({ ...saved, enabled: true }));
+    } catch (e) {}
+  }
   setTimeout(() => location.reload(), 100);
 }
 
@@ -1514,11 +1521,7 @@ function fastVideo(window) {
   W.addEventListener('popstate', route);
   if (doc.body) route(); else doc.addEventListener('DOMContentLoaded', route, { once: true });
 
-  // The menu switch is the same setting as the switch in the panel
-  live.fastVideo = { on: () => settings.enabled, click: () => update({ enabled: !settings.enabled }) };
   extras.push({ text: () => say('打開影片加速面板', '打开视频加速面板'), click: () => openPanel() });
-  let shownOn = settings.enabled;
-  onChange((s) => { if (s.enabled !== shownOn) { shownOn = s.enabled; drawMenu(); } });
   Object.assign(api, { openPanel, closePanel });
 
   log('loaded');

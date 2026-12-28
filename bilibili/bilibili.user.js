@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
 // @homepageURL  https://github.com/StrelitziaLL/userscripts
@@ -21,7 +21,8 @@
 // @inject-into  content
 // ==/UserScript==
 
-/* 1.0: the three Bilibili scripts in one file:
+/* 1.1: a problem in one part no longer stops the others.
+   1.0: the three Bilibili scripts in one file:
      1. darkMode   turns Bilibili's own dark mode on and off with Chrome
      2. sameTab    opens Bilibili links in the tab you're in
      3. Thread Ripper by MrTangLuyao, loads videos faster (credit and license below)
@@ -178,9 +179,14 @@ function sameTab() {
 // ---------------------------------------------------------------
 // Start the two parts above (Thread Ripper starts itself)
 // ---------------------------------------------------------------
+// One part failing shouldn't stop the others
+function run(name, part) {
+  if (off[name]) return;
+  try { part(); } catch (e) { console.error('[Bilibili]', name, e); }
+}
 function startSmallParts() {
-  if (!off.darkMode) darkMode();
-  if (!off.sameTab) GM_addElement(document.documentElement, 'script', { textContent: `(${sameTab})();` }).remove();
+  run('darkMode', darkMode);
+  run('sameTab', () => GM_addElement(document.documentElement, 'script', { textContent: `(${sameTab})();` })?.remove?.());
 }
 if (topFrame) {
   if (document.documentElement) startSmallParts();

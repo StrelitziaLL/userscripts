@@ -61,8 +61,9 @@ Its text is in Chinese like the site, and follows the site's 繁中 / 简中 but
 ## Moving from the separate scripts
 
 GiriGiri, Bilibili and HLTV used to be 11 separate scripts. Install the new one for a site, then remove
-its old ones in Violentmonkey, or everything runs twice. Settings and unfinished downloads carry over.
-The old scripts get no more updates.
+its old ones in Violentmonkey, or everything runs twice. Settings and unfinished downloads carry over;
+for Thread Ripper's settings, open www.bilibili.com once before you change anything in them. The old
+scripts get no more updates.
 
 ## Releasing a change
 
@@ -76,5 +77,5 @@ A new feature goes into its site's script. A script for a new site gets its own 
 Don't move or rename a script once it's installed: Violentmonkey checks the old address and
 stops updating if nothing is there.
 
-If a script installed before the move to folders stops updating, install it again from its
-link above; that replaces the old copy and keeps its settings.
+If a Google, Brightspace or Albert script installed before the move to folders stops updating,
+install it again from its link above; that replaces the old copy and keeps its settings.
