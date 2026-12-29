@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri
 // @namespace    linze.userscripts
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @description  Everything for ani.girigirilove.com in one script: blocks ads and pop-ups, skips the region block, opens links in the same tab, loads videos faster, skips openings and downloads episodes. Each part can be switched off in the Violentmonkey menu.
@@ -16,7 +16,15 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.1: the 影片加速 switch in the Violentmonkey menu now turns the whole part off, round button
+/* 1.2: fixes.
+   - Downloads: a piece of video that arrived cut short was saved as it was, leaving a broken
+     spot in the .mp4. It is now downloaded again. In a browser that can't save to a folder
+     (Firefox), the button says so instead of downloading something it can't save.
+   - Faster video: stops downloading, and frees the memory, when you leave the episode page.
+     When a piece fails, the rest of it is no longer downloaded twice. Pieces the server sends
+     without saying where they belong are used now, instead of being thrown away.
+   - Skip openings: finds the opening of an episode that came out while the tab was open.
+   1.1: the 影片加速 switch in the Violentmonkey menu now turns the whole part off, round button
    included. The switch in its panel still pauses it.
    1.0: the six GiriGiri scripts in one file. What each part does is explained above it:
      1. regionBlock   gets past the region check
@@ -849,15 +857,26 @@ function fastVideo(window) {
     return m ? { start: +m[1], end: +m[2], total: +m[3] } : null;
   };
 
+  // A download can end early without an error, so check that everything came in.
+  async function complete(body, length) {
+    const buf = await body;
+    if (buf.byteLength < length) throw new Error('piece was cut short');
+    return buf;
+  }
+
   // Download one whole segment, in parallel 1 MB parts if it is big.
   async function download(entry, url) {
     const CHUNK = settings.partBytes;
     const first = await request(url, 0, CHUNK - 1, entry);
     entry.replied = true;
     entry.answered();
-    if (first.res.status === 200) return first.body;   // server sent the whole file
+    const length = +first.res.headers.get('Content-Length') || 0;
+    if (first.res.status === 200) return complete(first.body, length);   // server sent the whole file
 
     const r0 = parseRange(first.res);
+    // Now and then the server leaves out which part this is. Less than what was asked for is
+    // then the whole piece, if it is a whole number of .ts packets (188 bytes each).
+    if (!r0 && length && length < CHUNK && length % 188 === 0) return complete(first.body, length);
     if (!r0 || r0.start !== 0) throw new Error('unexpected range answer');
     const total = r0.total;
     const parts = [{ start: 0, end: r0.end, body: first.body }];
@@ -872,7 +891,7 @@ function fastVideo(window) {
       }) });
     }
     const bufs = await Promise.all(parts.map((p) => p.body));
-    if (bufs.length === 1) return bufs[0];
+    if (bufs.length === 1) return complete(bufs[0], total);
 
     // check every part is the size we asked for, then join them in order
     const out = new Uint8Array(total);
@@ -916,6 +935,7 @@ function fastVideo(window) {
     });
     entry.promise.catch((e) => {
       noteFailure(e);
+      entry.ctrl.abort();      // the player loads this piece itself now: stop the rest of it
       entry.answered();
       if (cache.get(url) === entry) cache.delete(url);
       if (e && e.name !== 'AbortError') log('download failed', url, e.message);
@@ -967,6 +987,15 @@ function fastVideo(window) {
   function stopAhead() {
     lastUrl = null;
     for (const [u, entry] of cache) if (!entry.done && !entry.served) drop(u);
+  }
+  // You left the episode page: stop, and once its player is gone, free the memory too.
+  function leave() {
+    stopAhead();
+    setTimeout(() => {
+      if (onPlayPage() || W.document.querySelector('video')) return;
+      lastUrl = null;
+      for (const u of [...cache.keys()]) drop(u);
+    }, 2000);
   }
 
   // ---------------------------------------------------------------
@@ -1412,6 +1441,7 @@ function fastVideo(window) {
   let justDragged = false;
   function onPointerDown(e) {
     if (e.button) return;
+    justDragged = false;      // after a drag on a touch screen there was no click to clear it
     const spot = fabSpot();
     dragging = { x: e.clientX, y: e.clientY, left: spot.left, top: spot.top, moved: false };
     try { ui.fab.setPointerCapture(e.pointerId); } catch (err) { /* not supported */ }
@@ -1488,8 +1518,12 @@ function fastVideo(window) {
     host = ui = null;
   }
 
+  let wasHere = false;
   function route() {
-    if (onPlayPage()) { mount(); render(); } else unmount();
+    const here = onPlayPage();
+    if (here) { mount(); render(); } else unmount();
+    if (wasHere && !here) leave();
+    wasHere = here;
   }
 
   onChange(render);
@@ -1649,7 +1683,10 @@ function skipOpenings(window) {
             headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}
           });
           if (!res.ok || (range && res.status !== 206)) throw new Error(`HTTP ${res.status} ${url}`);
-          return new Uint8Array(await res.arrayBuffer());
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          // Part of a piece would put everything after it at the wrong time
+          if (!range && !/\.m3u8(\?|$)/i.test(url) && bytes.length < +res.headers.get('content-length')) throw new TypeError(`cut short: ${url}`);
+          return bytes;
         } catch (e) {
           if (signal.aborted || attempt >= 1) throw e;
           await sleep(1000);
@@ -2015,7 +2052,10 @@ function skipOpenings(window) {
       const { frames, rate } = got;
       if (!frames.length) throw new Error('no AAC sound found');
       // Start a few frames early so the decoder is warmed up
-      const { sound, out } = await decode([...this.tail, ...frames], 8);
+      const { sound, out } = await decode([...this.tail, ...frames], 8).catch((e) => {
+        if (tracks.get(this.url) === this) tracks.delete(this.url);   // these seconds are lost: start over next time
+        throw e;
+      });
       const lead = this.tail.length - out;
       this.tail = frames.slice(-4);
 
@@ -2342,7 +2382,11 @@ function skipOpenings(window) {
   async function start(ep) {
     ep.started = true;
     try {
-      const list = await episodesOf(ep.id, ep.source);
+      let list = await episodesOf(ep.id, ep.source);
+      if (!list[ep.index]) {           // came out after this tab was opened
+        lists.delete(`${ep.id}|${ep.source}`);
+        list = await episodesOf(ep.id, ep.source);
+      }
       ep.list = list;
       const saved = store.shows[ep.id] && store.shows[ep.id].eps[list[ep.index]];
       ep.undone = !!(saved && saved.undone);
@@ -2826,7 +2870,8 @@ function watchOffline(window) {
   const isOffline = (e) => e.name === 'TypeError' || e.name === 'TimeoutError' || e.name === 'NetworkError' || e.busy;
 
   // One request, read as it arrives. Gives up when nothing comes for a while.
-  async function get(url, signal, range, onBytes) {
+  // piece: this is a piece of video, which has to be complete.
+  async function get(url, signal, range, onBytes, piece) {
     const ctl = new AbortController();
     const stop = () => ctl.abort(signal.reason);
     if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
@@ -2852,6 +2897,8 @@ function watchOffline(window) {
         got += value.length;
         if (onBytes) onBytes(value.length);
       }
+      // A download can end early without an error
+      if (piece && got < +res.headers.get('content-length')) throw Object.assign(new Error('cut short'), { busy: true });
       const total = /\/(\d+)$/.exec(res.headers.get('content-range') || '');
       return { parts, size: got, total: total ? +total[1] : 0 };
     } catch (e) {
@@ -3029,7 +3076,7 @@ function watchOffline(window) {
           const got = await patiently(async () => {
             const at = i * PART;
             const r = plan.kind === 'hls'
-              ? await get(plan.segs[i].url, signal, null, count)
+              ? await get(plan.segs[i].url, signal, null, count, true)
               : await getRange(id, signal, at, at + length(i) - 1, count).catch((e) => { coming -= mine; mine = 0; throw e; });
             if (plan.kind === 'mp4' && r.total && r.total !== plan.size) throw Object.assign(new Refused('The site replaced this video.', 'damaged'), { changed: true });
             return r;
@@ -4049,6 +4096,8 @@ function watchOffline(window) {
   for (const type of ['click', 'keydown', 'pointerdown', 'mousedown', 'auxclick']) window.addEventListener(type, onButton, true);
 
   function start(list) {
+    // Nothing could ever be saved, so don't download it either
+    if (typeof window.showDirectoryPicker !== 'function') { openPanel(); ui.say('noPicker'); return; }
     add(list).catch((e) => { warn(e); ui.open(); ui.say('cantStart', e.message); });
     // The first time, or when Chrome wants to be asked again: say what is needed
     if (access !== 'granted') openPanel();

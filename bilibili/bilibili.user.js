@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili
 // @namespace    linze.userscripts
-// @version      1.1
+// @version      1.2
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bilibili/bilibili.user.js
 // @homepageURL  https://github.com/StrelitziaLL/userscripts
@@ -21,7 +21,8 @@
 // @inject-into  content
 // ==/UserScript==
 
-/* 1.1: a problem in one part no longer stops the others.
+/* 1.2: printing a page in dark mode works again (the page used to reload instead).
+   1.1: a problem in one part no longer stops the others.
    1.0: the three Bilibili scripts in one file:
      1. darkMode   turns Bilibili's own dark mode on and off with Chrome
      2. sameTab    opens Bilibili links in the tab you're in
@@ -129,7 +130,8 @@ function darkMode() {
 
   // ...and again whenever Chrome switches between light and dark, without
   // reloading a tab in the middle of a video.
-  media.addEventListener('change', syncWhenFree);
+  // While it prints, Chrome says it is light for a moment: that isn't a switch.
+  media.addEventListener('change', () => { if (!window.matchMedia('print').matches) syncWhenFree(); });
 }
 
 // ===============================================================
