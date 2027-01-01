@@ -17,7 +17,7 @@
 // ==/UserScript==
 
 /* 1.3: older shows start sooner. Their episodes are one .mp4 file each, which Faster video
-   didn't touch until now: see "5. Older shows" in that part.
+   didn't touch until now, and the next episode is made ready while you watch: see "5. Older shows" in that part.
    1.2: fixes.
    - Downloads: a piece of video that arrived cut short was saved as it was, leaving a broken
      spot in the .mp4. It is now downloaded again. In a browser that can't save to a folder
@@ -1122,8 +1122,8 @@ function fastVideo(window) {
   // 5. Older shows: one .mp4 file per episode
   // ---------------------------------------------------------------
   // The site's player marks its video crossorigin="anonymous". The server keeps a separate
-  // copy of the file for such requests, usually not at hand: measured Jan 2027, episodes
-  // started after about 6 seconds with the mark and 1.4 without. Only the sound effects
+  // copy of the file for such requests, usually not at hand: measured Jan 2027 on 11
+  // shows, episodes started after about 9 seconds with the mark and 3.5 without. Only the sound effects
   // in the player's menu need the mark (without it the browser mutes them), so leave it
   // out until one of them is used.
   const MEDIA = W.HTMLMediaElement.prototype;
@@ -1163,6 +1163,39 @@ function fastVideo(window) {
     }
     return node;
   };
+
+  // The server needs those seconds to find the file's index (1-3 MB), so once you have
+  // watched an episode for half a minute, load the index of the next one. It then starts at once.
+  let page = '', watched = 0, prepared = '';
+  W.setInterval(() => {
+    const m = /^\/play\/(\d+)/.exec(W.location.pathname);
+    const v = m && W.document.querySelector('[data-media-player] video');
+    const here = W.location.pathname + W.location.search;
+    if (here !== page) { page = here; watched = 0; }
+    if (!v || v.paused || prepared === here || !settings.enabled || !isFile(v.currentSrc)) return;
+    if (++watched < 6 || readyAhead() < 12) return;      // this episode comes first
+    prepared = here;
+    const q = new URLSearchParams(W.location.search);
+    prepareFile(m[1], +q.get('sourceIndex') || 0, (+q.get('episodeIndex') || 0) + 1, v.crossOrigin)
+      .catch((e) => log('next episode not prepared:', e.message));
+  }, 5000);
+
+  async function prepareFile(id, source, index, mark) {
+    const res = await realFetch('https://m3u8.girigirilove.com/api.php/Vod/get_detail?vod_id=' + id);
+    const { info } = await res.json();
+    const line = String((Array.isArray(info) ? info[0] : info).vod_play_url).split('$$$')[source] || '';
+    const url = (line.split('#').filter(Boolean)[index] || '').split('$').pop().trim();
+    if (!isFile(url)) return;
+    const next = W.document.createElement('video');
+    next.muted = true;
+    next.preload = 'metadata';
+    next.crossOrigin = mark;       // the same way the player will ask for it
+    const done = () => { clearTimeout(timer); next.onloadedmetadata = next.onerror = null; next.removeAttribute('src'); next.load(); };
+    const timer = setTimeout(done, 60000);
+    next.onloadedmetadata = () => { log('next episode is ready to start', url); done(); };
+    next.onerror = done;
+    next.src = url;
+  }
 
   // ---------------------------------------------------------------
   // 6. Follow setting changes, and report what is happening
@@ -1464,7 +1497,7 @@ function fastVideo(window) {
       ? say(`伺服器要求放慢速度：暫停 ${Math.ceil(st.pausedFor)} 秒，之後同時下載 ${st.limit} 個。`,
         `服务器要求放慢速度：暂停 ${Math.ceil(st.pausedFor)} 秒，之后同时下载 ${st.limit} 个。`)
       : st.file
-        ? say('這一集是單一檔案：開始播放會更快，但不會預先下載。', '这一集是单个文件：开始播放会更快，但不会预先下载。')
+        ? say('這一集是單一檔案：開始播放會更快，並會先準備好下一集。', '这一集是单个文件：开始播放会更快，并会先准备好下一集。')
       : !st.handled
         ? say('這部影片無法加速（播放器或伺服器不同），會以一般方式載入。', '这个视频无法加速（播放器或服务器不同），会以普通方式加载。')
         : '';
