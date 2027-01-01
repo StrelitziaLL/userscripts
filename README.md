@@ -3,7 +3,7 @@
 My Violentmonkey userscripts, one script per site. Click a script's **Install** link with
 Violentmonkey installed and it will offer to install it; after that it updates itself from this repo.
 
-The GiriGiri, Bilibili and HLTV scripts do several things each. Every part has an on/off switch: click
+The GiriGiri, Bilibili, Bangumi and HLTV scripts do several things each. Every part has an on/off switch: click
 the Violentmonkey icon while you're on the site.
 
 ## Google (`google/`)
@@ -48,6 +48,15 @@ Its text is in Chinese like the site, and follows the site's 繁中 / 简中 but
 | 影片加速 (faster video) | Downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. Older shows, which are one big file per episode, start sooner, and the next episode is made ready while you watch. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) |
 | 跳過片頭 (skip openings) | Skips the opening song of each episode. It looks the opening up in the public AniSkip list and confirms it by sound, or finds it by sound alone (the same song in two episodes), and does nothing when there isn't one. For the lookup, the show's title goes to anilist.co and its number and episode to aniskip.com. Every skip shows an undo button |
 | 下載劇集 (watch offline) | A download button on every episode, plus "Download all". Episodes are saved as .mp4 files in a folder you choose, to watch in any video player with or without internet. The 已下載 (Downloaded) button at the top of the site shows what is downloading and what is saved. Downloads carry on where they stopped. Files that are not a normal video are refused. Needs Chrome or Edge |
+
+## Bangumi (`bangumi/`)
+
+[Install](https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bangumi/bangumi.user.js)
+
+| Part | What it does |
+|---|---|
+| New look | A modern design for every page of bgm.tv (also bangumi.tv and chii.in): big covers, cards instead of cramped lists, larger text, today marked in the weekly schedule, one button to mark the next episode as watched, and `/` to search. Light and dark follow Chrome, and the theme colour picked in Bangumi's own settings is kept |
+| Mascot | Bangumi 娘 in the corner, smaller than before. Switch off to hide her |
 
 ## HLTV (`hltv/`)
 
