@@ -45,7 +45,7 @@ Its text is in Chinese like the site, and follows the site's 繁中 / 简中 but
 | 封鎖廣告與彈出視窗 (ads) | Blocks pop-unders, redirect ads and outside ad scripts |
 | 略過地區限制 (region) | Skips the region redirect |
 | 在同一個分頁開啟連結 (same tab) | Links open in the current tab |
-| 影片加速 (faster video) | Downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) |
+| 影片加速 (faster video) | Downloads the next pieces of the video in parallel, like Bilibili Thread Ripper. Older shows, which are one big file per episode, start sooner. A round button on episode pages opens a settings panel (on/off, downloads at once, buffer ahead, live speed) |
 | 跳過片頭 (skip openings) | Skips the opening song of each episode. It looks the opening up in the public AniSkip list and confirms it by sound, or finds it by sound alone (the same song in two episodes), and does nothing when there isn't one. For the lookup, the show's title goes to anilist.co and its number and episode to aniskip.com. Every skip shows an undo button |
 | 下載劇集 (watch offline) | A download button on every episode, plus "Download all". Episodes are saved as .mp4 files in a folder you choose, to watch in any video player with or without internet. The 已下載 (Downloaded) button at the top of the site shows what is downloading and what is saved. Downloads carry on where they stopped. Files that are not a normal video are refused. Needs Chrome or Edge |
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GiriGiri
 // @namespace    linze.userscripts
-// @version      1.2
+// @version      1.3
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/girigiri/girigiri.user.js
 // @description  Everything for ani.girigirilove.com in one script: blocks ads and pop-ups, skips the region block, opens links in the same tab, loads videos faster, skips openings and downloads episodes. Each part can be switched off in the Violentmonkey menu.
@@ -16,7 +16,9 @@
 // @inject-into  page
 // ==/UserScript==
 
-/* 1.2: fixes.
+/* 1.3: older shows start sooner. Their episodes are one .mp4 file each, which Faster video
+   didn't touch until now: see "5. Older shows" in that part.
+   1.2: fixes.
    - Downloads: a piece of video that arrived cut short was saved as it was, leaving a broken
      spot in the .mp4. It is now downloaded again. In a browser that can't save to a folder
      (Firefox), the button says so instead of downloading something it can't save.
@@ -537,6 +539,8 @@ function sameTab(window) {
    - When the server refuses downloads it pauses, then runs fewer at once and builds back up.
    - Only segments listed in a playlist the player loaded are touched, and if a download
      fails the player just loads that segment itself as usual.
+   - Older shows are one .mp4 file per episode, without segments. Those are loaded by the
+     browser itself, but asked for in the way the server answers soonest (see 5).
    A round button on episode pages opens a panel with the settings. They apply straight
    away and are shared by every tab. */
 function fastVideo(window) {
@@ -1115,7 +1119,53 @@ function fastVideo(window) {
   };
 
   // ---------------------------------------------------------------
-  // 5. Follow setting changes, and report what is happening
+  // 5. Older shows: one .mp4 file per episode
+  // ---------------------------------------------------------------
+  // The site's player marks its video crossorigin="anonymous". The server keeps a separate
+  // copy of the file for such requests, usually not at hand: measured Jan 2027, episodes
+  // started after about 6 seconds with the mark and 1.4 without. Only the sound effects
+  // in the player's menu need the mark (without it the browser mutes them), so leave it
+  // out until one of them is used.
+  const MEDIA = W.HTMLMediaElement.prototype;
+  const realLoad = MEDIA.load;
+  const unmarked = new WeakSet();   // videos we took the mark off
+  const effects = new WeakSet();    // videos with sound effects
+  const isFile = (url) => sameHost(url) && /\.mp4([?#]|$)/i.test(url);
+
+  MEDIA.load = function () {
+    try {
+      const source = this.querySelector('source');
+      const url = this.src || (source && source.src) || '';
+      if (isFile(url) && settings.enabled && !effects.has(this)) {
+        if (this.crossOrigin === 'anonymous') {
+          this.removeAttribute('crossorigin');
+          unmarked.add(this);
+        }
+      } else if (unmarked.delete(this)) this.crossOrigin = 'anonymous';
+    } catch (e) { /* load it as usual */ }
+    return realLoad.apply(this, arguments);
+  };
+
+  const AUDIO = W.AudioContext && W.AudioContext.prototype;
+  const realSource = AUDIO && AUDIO.createMediaElementSource;
+  if (realSource) AUDIO.createMediaElementSource = function (v) {
+    const node = realSource.apply(this, arguments);
+    effects.add(v);
+    if (unmarked.has(v)) {
+      // Load it again with the mark, and carry on from the same spot
+      const at = v.currentTime, playing = !v.paused, rate = v.playbackRate;
+      v.addEventListener('loadedmetadata', () => {
+        v.currentTime = at;
+        v.playbackRate = rate;
+        if (playing) v.play().catch(() => {});
+      }, { once: true });
+      v.load();
+    }
+    return node;
+  };
+
+  // ---------------------------------------------------------------
+  // 6. Follow setting changes, and report what is happening
   // ---------------------------------------------------------------
   let wasEnabled = settings.enabled;
   onChange((s) => {
@@ -1136,6 +1186,9 @@ function fastVideo(window) {
     if (!v || v.readyState < 2) return true;   // nothing playing yet: don't judge
     return playlists.some((p) => p.segs.some((seg) => seg.ok));
   }
+
+  // true when the episode here is one .mp4 file that was asked for the faster way
+  const fileHere = () => unmarked.has(W.document.querySelector('[data-media-player] video'));
 
   // Seconds of video ready ahead of the playhead: the player's own buffer,
   // plus finished downloads that follow the last piece the player asked for.
@@ -1166,14 +1219,14 @@ function fastVideo(window) {
       active, queued: waiting.length, bytesPerSecond: bytesPerSecond(), readyAhead: readyAhead(),
       served: stats.served, fallback: stats.fallback,
       pausedFor: Math.max(0, health.until - Date.now()) / 1000, limit: limit(),
-      handled: handledHere()
+      handled: handledHere(), file: fileHere()
     }),
     _addPlaylist: addPlaylist,
     _prefetchAfter: prefetchAfter
   });
 
   // ---------------------------------------------------------------
-  // 6. Round button and settings panel (episode pages only)
+  // 7. Round button and settings panel (episode pages only)
   // ---------------------------------------------------------------
   const doc = W.document;
   const HOST_ID = 'gg-fast-video';
@@ -1410,6 +1463,8 @@ function fastVideo(window) {
     const text = st.pausedFor > 0
       ? say(`伺服器要求放慢速度：暫停 ${Math.ceil(st.pausedFor)} 秒，之後同時下載 ${st.limit} 個。`,
         `服务器要求放慢速度：暂停 ${Math.ceil(st.pausedFor)} 秒，之后同时下载 ${st.limit} 个。`)
+      : st.file
+        ? say('這一集是單一檔案：開始播放會更快，但不會預先下載。', '这一集是单个文件：开始播放会更快，但不会预先下载。')
       : !st.handled
         ? say('這部影片無法加速（播放器或伺服器不同），會以一般方式載入。', '这个视频无法加速（播放器或服务器不同），会以普通方式加载。')
         : '';
