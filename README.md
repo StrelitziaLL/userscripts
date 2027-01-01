@@ -55,7 +55,7 @@ Its text is in Chinese like the site, and follows the site's 繁中 / 简中 but
 
 | Part | What it does |
 |---|---|
-| New look | A modern design for every page of bgm.tv (also bangumi.tv and chii.in): big covers, cards instead of cramped lists, larger text, today marked in the weekly schedule, one button to mark the next episode as watched, and `/` to search. Light and dark follow Chrome, and the theme colour picked in Bangumi's own settings is kept |
+| New look | A modern design for every page of bgm.tv (also bangumi.tv and chii.in): big covers and short titles first, with filters, details and long lists one click or hover away, today marked in the weekly schedule, one button to mark the next episode as watched, and `/` to search. Light and dark follow Chrome, and the theme colour picked in Bangumi's own settings is kept |
 | Mascot | Bangumi 娘 in the corner, smaller than before. Switch off to hide her |
 
 ## HLTV (`hltv/`)

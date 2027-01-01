@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bangumi
 // @namespace    linze.userscripts
-// @version      1.0
+// @version      1.1
 // @updateURL    https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bangumi/bangumi.user.js
 // @downloadURL  https://raw.githubusercontent.com/StrelitziaLL/userscripts/main/bangumi/bangumi.user.js
 // @description  A modern look for Bangumi (bgm.tv, bangumi.tv, chii.in): bigger covers, clearer pages, one-click episode marking, light and dark with Chrome. Can be switched off in the Violentmonkey menu.
@@ -73,7 +73,8 @@ html.bgx.bgx {
 
   /* ---------- words and links ---------- */
   & a, & a:link, & a:visited { color: var(--ink); }
-  & a.l, & a.l:link, & a.l:visited, & .message a.l { color: var(--accent); }
+  & a.l, & a.l:link, & a.l:visited { color: var(--ink); }
+  & .message a.l, & .comment a.l, & .topic_content a.l, & .reply_content a.l, & #subject_summary a, & .intro a, & #entry_content a { color: var(--accent); }
   & a:hover, & a.l:hover { color: var(--accent); }
   & a.l:hover { text-decoration: underline; text-underline-offset: 3px; }
   & .tip, & a.tip, & .tip_i, & .tip_j, & .grey, & small.grey, & .na, & .sub { color: var(--mute); }
@@ -234,8 +235,8 @@ html.bgx.bgx {
   & ul#infobox li.sub { margin-left: 0; padding-left: 0; }
   & ul#infobox li.sub_container { padding: 0; }
   & ul#infobox li .tip { color: var(--mute); }
-  & ul#infobox li a { color: var(--accent); }
-  & ul#infobox li.bgx-long { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; padding-bottom: 0; margin-bottom: 7px; }
+  & ul#infobox li a:hover { color: var(--accent); }
+  & ul#infobox li.bgx-long { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; padding-bottom: 0; margin-bottom: 7px; }
   & .infobox_container .infobox_expand { background: var(--bg); border-color: var(--line); backdrop-filter: none; }
   & .infobox_container .infobox_expand a { color: var(--accent); padding: 8px 0; border-radius: var(--rs); }
   & .infobox_container .infobox_expand a:hover { background: none; text-decoration: underline; }
@@ -304,7 +305,7 @@ html.bgx.bgx {
   /* ---------- lists of shows ---------- */
   & #browserTools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0; margin: 0 0 16px; background: none; border: 0; box-shadow: none; }
   & #browserTools::before, & #browserTools::after { display: none; }
-  & #browserTools .filters { color: var(--mute); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+  & #browserTools .filters { color: var(--mute); font-size: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
   & #browserTools .filters a { padding: 4px 12px; border-radius: 99px; color: var(--soft); font-size: 14px; }
   & #browserTools .filters a:hover { background: var(--raise); color: var(--ink); }
   & #browserTools .filters a.focus { background: var(--accent); color: var(--on-accent); }
@@ -315,7 +316,7 @@ html.bgx.bgx {
   & ul.browserTypeSelector li a span { font-size: 13px; }
   & ul.browserTypeSelector li a.active { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
 
-  & ul.browserFull { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 14px; }
+  & ul.browserFull { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
   & ul.browserFull li.item, & ul.browserFull li.item.even {
     display: flex; gap: 16px; background: var(--card); border: 0; border-radius: var(--r); box-shadow: var(--shadow); padding: 12px; margin: 0;
   }
@@ -327,8 +328,12 @@ html.bgx.bgx {
   & ul.browserFull li.item h3 { font-size: 16px; font-weight: 650; line-height: 1.4; padding-right: 62px; }
   & ul.browserFull li.item h3 a.l { color: var(--ink); }
   & ul.browserFull li.item h3 a.l:hover { color: var(--accent); }
-  & ul.browserFull li.item h3 small { display: block; font-weight: 400; font-size: 13px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & ul.browserFull li.item p.info { padding: 6px 0 0; font-size: 13px; line-height: 1.6; min-height: 0; color: var(--mute); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  & ul.browserFull li.item h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  & ul.browserFull li.item h3 small { display: none; }
+  & ul.browserFull li.item p.info { padding: 6px 0 0; font-size: 13px; line-height: 1.6; min-height: 0; color: var(--mute); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  & ul.browserFull li.item p.rateInfo .starstop-s, & ul.browserFull li.item p.rateInfo .tip_j { display: none; }
+  & ul.browserFull li.item p.rateInfo .fade { font-size: 15px; }
+  & ul.browserFull li.item p.rateInfo .fade::before { content: "★ "; }
   & ul.browserFull li.item p.rateInfo, & ul.browserFull li.item p.collectInfo { padding: 6px 0 0; font-size: 13px; }
   & ul.browserFull li.item span.rank, & ul.browserList li.item span.rank {
     position: absolute; top: 14px; right: 12px; background: var(--tint); color: var(--accent); font-size: 13px; font-weight: 700; line-height: 1.4; padding: 1px 9px; border-radius: 99px; font-variant-numeric: tabular-nums;
@@ -370,6 +375,8 @@ html.bgx.bgx {
   & ul.browserCoverMedium.crtList.scrollable li { flex: 0 0 108px; }
   & ul.browserCoverMedium.crtList li .avatarNeue { width: 100%; border-radius: var(--rs); box-shadow: none; border: 0; background-color: var(--raise); }
   & ul.browserCoverMedium.crtList .info { font-size: 12px; }
+  & #columnSubjectHomeB ul.crtList .jobs, & #columnSubjectHomeB ul.crtList .tip_i, & #columnSubjectHomeB ul.crtList .badge_actor ~ .badge_actor { display: none; }
+  & #columnSubjectHomeB ul.crtList .badge_actor a { color: var(--mute); }
   & span.badge_job, & span.badge_job_tip, & span.badge_tag { border: 0; background: var(--raise) !important; color: var(--soft) !important; border-radius: 5px; padding: 1px 6px; box-shadow: none; text-shadow: none; }
   & ul.coversSmall a.l, & #chl_subitem a.l { color: var(--ink); font-weight: 600; }
   & a.more { color: var(--accent); background: none; border: 0; }
@@ -388,10 +395,10 @@ html.bgx.bgx {
   & #featuredItems div.subitem .inner { margin: 0; padding: 0; }
   & #featuredItems div.subitem .inner p.title { margin: 0; height: auto; max-height: none; }
   & #featuredItems .bgx-name, & #featuredItems div.subitem .inner p.title a.l {
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--ink);
+    display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 8px; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--ink);
   }
   & #featuredItems a:hover .bgx-name { color: var(--accent); }
-  & #featuredItems p.info small, & #featuredItems div.subitem small { font-size: 12px; color: var(--mute); }
+  & #featuredItems p.info, & #featuredItems div.subitem small { display: none; }
 
   & ul.calendarMini li.week { background: none; border: 0; padding: 0 0 12px; margin: 0; }
   & ul.calendarMini li.week h3 { float: none; width: auto; height: auto; background: none; color: var(--ink); font-size: 14px; font-weight: 650; padding: 0 0 8px; margin: 0; text-align: left; display: flex; gap: 6px; align-items: baseline; }
@@ -537,6 +544,98 @@ html.bgx.bgx {
   &:has(.idBadgerNeue .guest) #robot_balloon { display: none; }
   & #robot { transform: scale(.5); transform-origin: right bottom; }
 
+  /* ---------- less to read at first ---------- */
+  & .bgx-extra { display: none !important; }
+  & button.bgx-more { font: 600 13px/1.5 var(--font); color: var(--soft); background: var(--raise); border: 0; border-radius: 99px; padding: 5px 14px; margin: 10px 0 0; cursor: pointer; }
+  & button.bgx-more:hover { background: var(--tint); color: var(--accent); }
+  & #subject_detail #subject_summary.bgx-clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; }
+  & #subject_detail #subject_summary { max-height: none; }
+  & #subject_detail #subject_summary::after { display: none; }
+  & #show_summary { display: none !important; }
+  & #subject_detail .subject_tag_section .bgx-more { margin: 0; }
+  & #columnSubjectHomeA .groupsLine li:nth-child(n + 4) { display: none; }
+  & #subject_detail .subject_tag_section h2.subtitle, & #subject_detail .subject_tag_section a.l small { display: none; }
+  & #subject_detail .subject_tag_section a#show_user_tags { display: none; }
+
+  /* the filters: one row of buttons beside the page's title, each opens its own list */
+  & #header:has(> .bgx-picks) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-bottom: 20px; position: relative; z-index: 40; }
+  & #header:has(> .bgx-picks)::before, & #header:has(> .bgx-picks)::after { display: none; }
+  & #header:has(> .bgx-picks) h1 { margin: 0; padding: 0; float: none; width: auto; }
+  & .bgx-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+  & .bgx-pick { position: relative; }
+  & .bgx-pick > summary {
+    display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; user-select: none; padding: 6px 14px; border-radius: 99px;
+    background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--soft); font-size: 14px; line-height: 1.5;
+  }
+  & .bgx-pick > summary::-webkit-details-marker { display: none; }
+  & .bgx-pick > summary::after { content: ""; width: 5px; height: 5px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; opacity: .6; }
+  & .bgx-pick > summary:hover { color: var(--ink); }
+  & .bgx-pick[open] > summary, & .bgx-pick.on > summary { background: var(--tint); color: var(--accent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, var(--line)); }
+  & .bgx-pick.on > summary { font-weight: 600; }
+  & .bgx-menu {
+    position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; box-sizing: border-box; width: max-content; max-width: min(420px, calc(100vw - 24px)); max-height: 60vh; overflow: auto;
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 10px 34px rgb(0 0 0 / .16); padding: 10px;
+  }
+  & .bgx-menu ul.grouped, & .bgx-tags { display: flex; flex-wrap: wrap; gap: 2px; padding: 0; margin: 0; list-style: none; line-height: 1.5; }
+  & .bgx-menu ul.grouped::before, & .bgx-menu ul.grouped::after { display: none; }
+  & .bgx-menu ul.grouped li { float: none; width: auto; margin: 0; padding: 0; }
+  & .bgx-menu ul.grouped li a, & .bgx-tags a { display: block; float: none; width: auto; min-width: 0; margin: 0; padding: 5px 12px; border-radius: 99px; font-size: 14px; line-height: 1.5; color: var(--ink); background: none; text-align: center; }
+  & .bgx-menu ul.grouped li a:hover, & .bgx-tags a:hover { background: var(--raise); color: var(--ink); text-decoration: none; }
+  & .bgx-menu ul.grouped li a.focus { background: var(--accent); color: var(--on-accent); }
+  & .bgx-menu ul.grouped li:has(form) { width: 100%; }
+  & .bgx-menu form, & .bgx-menu .searchBar, & .bgx-menu .searchBar .inner { background: none; border: 0; box-shadow: none; width: auto; height: auto; margin: 0; padding: 0; float: none; }
+  & .bgx-menu .searchBar .inner { display: flex; gap: 6px; }
+  & .bgx-menu .searchBar .inner::before, & .bgx-menu .searchBar .inner::after { display: none; }
+  & .bgx-menu .searchBar select, & .bgx-menu .searchBar input { float: none; position: static; box-sizing: border-box; height: 34px; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); color: var(--ink); font-size: 14px; text-indent: 0; }
+  & .bgx-menu .searchBar input.textfield { width: 170px; }
+  & .bgx-menu .searchBar input.search { width: auto; background: var(--accent); color: var(--on-accent); border: 0; font-weight: 600; filter: none; cursor: pointer; }
+  & .bgx-tags a.bgx-all { color: var(--accent); font-weight: 600; }
+
+  /* 动画, 书籍, 音乐, 游戏, 三次元: covers first, then reviews and talk side by side */
+  &.bgx-channel #columnSubjectBrowserA { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 44px; }
+  &.bgx-channel #columnSubjectBrowserA::before, &.bgx-channel #columnSubjectBrowserA::after, &.bgx-channel #columnSubjectBrowserA > .section_line { display: none; }
+  &.bgx-channel #columnSubjectBrowserA > * { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 0; }
+  &.bgx-channel #columnSubjectBrowserA > .section:has(> #entry_list), &.bgx-channel #columnSubjectBrowserA > .section:has(> table.topic_list) { grid-column: auto; }
+  &.bgx-channel .section > h2.title, &.bgx-channel .featuredItems h2.title { padding: 0 0 10px; margin: 0; }
+  &.bgx-channel .featuredItems h2.title small { display: none; }
+  &.bgx-channel .section > a.rr { opacity: 0; }
+  &.bgx-channel .section:hover > a.rr, &.bgx-channel .section > a.rr:focus-visible { opacity: 1; }
+  &.bgx-channel .featuredItems, &.bgx-channel .featuredItems > li { margin: 0; padding: 0; border: 0; }
+  &.bgx-channel .featuredItems .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 20px 16px; overflow: visible; width: auto; margin: 0; padding: 0; }
+  &.bgx-channel .featuredItems .mainItem { float: none; width: auto; min-width: 0; max-width: none; margin: 0; padding: 0; }
+  &.bgx-channel .featuredItems .mainItem:nth-child(n + 15) { display: none; }
+  &.bgx-channel .featuredItems .image { display: block; width: 100%; height: auto; aspect-ratio: 3 / 4; margin: 0; border: 0; border-radius: var(--r); background-color: var(--raise); background-size: cover; background-position: top center; box-shadow: var(--shadow); transition: transform .2s; }
+  &.bgx-channel.bgx-square .featuredItems .image { aspect-ratio: 1; }
+  &.bgx-channel .featuredItems .mainItem:hover .image { transform: translateY(-3px); }
+  &.bgx-channel .featuredItems .mainItem small, &.bgx-channel .featuredItems .mainItem p:empty, &.bgx-channel .featuredItems .mainItem p.info { display: none; }
+  &.bgx-channel .featuredItems .mainItem p.title { margin: 8px 0 0; height: auto; max-height: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 1.5; }
+  &.bgx-channel .featuredItems .mainItem p.title a { color: var(--ink); font-size: inherit; }
+  &.bgx-channel .featuredItems .mainItem:hover p.title a { color: var(--accent); }
+
+  /* a review or a topic: its title, what it is about, how many replies */
+  & .bgx-lean.entry-list, & .bgx-lean.entry-list.grid { display: block; margin: 0; padding: 0; }
+  & .bgx-lean.entry-list > .item { display: flex; align-items: center; gap: 14px; width: auto; max-width: none; float: none; margin: 0; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line); }
+  & .bgx-lean.entry-list > .item::before, & .bgx-lean.entry-list > .item::after { display: none; }
+  & .bgx-lean.entry-list > .item:last-child { border: 0; }
+  & .bgx-lean p.cover { float: none; flex: none; width: 44px; margin: 0; padding: 0; }
+  & .bgx-lean p.cover img { display: block; width: 44px; min-width: 0; height: 58px; object-fit: cover; object-position: top; border-radius: 7px; box-shadow: none; margin: 0; }
+  & #columnSubjectHomeB .bgx-lean p.cover img { height: 44px; border-radius: 99px; }
+  & .bgx-lean .entry { flex: 1; min-width: 0; width: auto; margin: 0; padding: 0; float: none; }
+  & .bgx-lean .entry .content, & .bgx-lean .entry .tools { display: none; }
+  & .bgx-lean.entry-list > .item h2.title { margin: 0; padding: 0; font-size: 15px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .bgx-lean.entry-list > .item h2.title a.l { font-size: 15px; font-weight: 600; }
+  & .bgx-sub { display: block; font-size: 13px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & a.bgx-sub, & a.bgx-sub:link, & a.bgx-sub:visited { color: var(--mute); }
+  & a.bgx-sub:hover { color: var(--accent); }
+  & .bgx-count { flex: none; min-width: 20px; box-sizing: border-box; text-align: center; font-size: 12.5px; font-weight: 600; line-height: 1.5; font-variant-numeric: tabular-nums; color: var(--soft); background: var(--raise); border-radius: 99px; padding: 2px 9px; }
+  & table.bgx-lean, & table.bgx-lean tbody { display: block; width: 100%; }
+  & table.bgx-lean tr { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+  & table.bgx-lean tr:last-child { border: 0; }
+  & table.bgx-lean td { display: none; }
+  & table.bgx-lean td:first-child { display: block; background: none; flex: 1; min-width: 0; border: 0; padding: 0; }
+  & table.bgx-lean td:first-child > a.l { display: block; font-size: 15px; font-weight: 600; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & table.bgx-lean td:first-child > br, & table.bgx-lean td:first-child > small { display: none; }
+
   /* ---------- narrow windows ---------- */
   @media (max-width: 1100px) {
     & #navNeue2 #navMenuNeue > li > a.top, & #navNeue2 #navMenuNeue > li > a.chl { padding: 4px 8px; font-size: 14px; }
@@ -546,6 +645,8 @@ html.bgx.bgx {
     & .columns > #columnSearchC { flex-basis: 220px; width: 220px; }
     & #featuredItems > li { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     & #featuredItems > li > div:nth-of-type(n + 6) { display: none; }
+    &.bgx-channel .featuredItems .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    &.bgx-channel .featuredItems .mainItem:nth-child(n + 11) { display: none; }
   }
   @media (max-width: 900px) {
     & .BgmCalendar > ul.large { display: flex; flex-direction: column; align-items: stretch; }
@@ -559,6 +660,9 @@ html.bgx.bgx {
     & #featuredItems > li { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     & #featuredItems > li > div:nth-of-type(n) { display: block; }
     & #featuredItems > li > div:nth-of-type(n + 7) { display: none; }
+    &.bgx-channel #columnSubjectBrowserA { grid-template-columns: minmax(0, 1fr); }
+    &.bgx-channel .featuredItems .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+    &.bgx-channel .featuredItems .mainItem:nth-child(n + 10) { display: none; }
     & #bangumiInfo .infobox > div:first-child { max-width: 200px; margin: 0 auto; }
   }
 }
@@ -627,10 +731,10 @@ function showHeader() {
   if (facts.children.length) h1.append(facts);
 }
 
-// A show's page: very long staff rows show three lines until clicked
+// A show's page: long staff rows show one line until clicked
 function longRows() {
   for (const li of $$('#infobox > li:not(.sub_container)')) {
-    if (li.textContent.length < 90) continue;
+    if (li.textContent.length < 24) continue;
     li.classList.add('bgx-long');
     li.title = '点击展开';
     li.addEventListener('click', e => {
@@ -714,6 +818,172 @@ function today() {
   }
 }
 
+// The lists of filters that fill the side of a page become buttons beside its title. They are
+// Bangumi's own lists, moved, so its links keep working.
+function filterBar() {
+  const side = $('#columnSubjectBrowserB'), head = $('#header');
+  if (!side || !head) return;
+  const bar = el('div', 'bgx-picks');
+  const add = (name, now, parts) => {
+    const pick = el('details', 'bgx-pick' + (now ? ' on' : '')), menu = el('div', 'bgx-menu');
+    menu.append(...parts);
+    pick.append(el('summary', '', now || name), menu);
+    if (now) pick.firstChild.title = name;
+    pick.addEventListener('toggle', () => {                 // keep the list inside the window
+      if (!pick.open) return;
+      menu.style.left = '0';
+      const over = menu.getBoundingClientRect().right - document.documentElement.clientWidth + 12;
+      if (over > 0) menu.style.left = -over + 'px';
+    });
+    bar.append(pick);
+  };
+  for (const box of $$(':scope > .sideInner', side)) {
+    for (const h of $$(':scope > h2.subtitle', box)) {
+      const lists = [];
+      for (let n = h.nextElementSibling; n && n.matches('ul.grouped'); n = n.nextElementSibling) lists.push(n);
+      if (!lists.length) continue;
+      const on = lists.map(l => $('a.focus', l)).find(Boolean), now = on ? on.textContent.trim() : '';
+      add(h.textContent.trim(), now === '全部' ? '' : now, lists);
+      h.remove();
+    }
+    if (!box.children.length) box.remove();
+  }
+  for (const box of $$(':scope > .SidePanel', side)) {
+    const tags = $$('a[class*="level"]', box), more = $('h2 a', box);
+    if (!tags.length) continue;
+    const list = el('div', 'bgx-tags');
+    list.append(...tags);
+    if (more) { more.className = 'bgx-all'; more.textContent = '全部标签'; list.append(more); }
+    add('标签', '', [list]);
+    box.remove();
+  }
+  if (!bar.children.length) return;
+  head.append(bar);
+  if (!side.children.length) side.style.display = 'none';
+  const close = but => { for (const p of $$('.bgx-pick[open]', bar)) if (p !== but) p.open = false; };
+  document.addEventListener('click', e => close(e.composedPath().find(n => n.classList && n.classList.contains('bgx-pick'))));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+}
+
+// 动画, 书籍, 音乐, 游戏, 三次元: mark the page for its own layout
+function channel() {
+  if (!$('#columnSubjectBrowserA .featuredItems')) return;
+  root.classList.add('bgx-channel');
+  if (location.pathname.startsWith('/music')) root.classList.add('bgx-square');
+  const mine = $('#columnSubjectBrowserA > .section');      // signed out, "我的动画" is only an invitation to sign up
+  if (mine && !$('.featuredItems', mine) && $$('a', mine).some(a => a.textContent.trim() === '注册')) mine.classList.add('bgx-extra');
+  const h1 = $('#header h1');
+  if (h1 && !h1.children.length) h1.textContent = h1.textContent.trim().replace(/频道$/, '');
+  for (const h of $$('#columnSubjectBrowserA > .section > h2.title')) {          // "动画日志" on the 动画 page
+    const t = h.textContent.trim(), at = $('a', h) || h;
+    if (/^所有.+的最新讨论$/.test(t)) at.textContent = '最新讨论';
+    else if (/^.+日志$/.test(t)) at.textContent = '日志';
+  }
+  for (const i of $$('.featuredItems .mainItem')) {
+    const a = $('a[title]', i), n = $('small', i);
+    if (a && n) a.title += '\n' + n.textContent.trim();
+  }
+}
+
+// Reviews and topics: title, subject and number of replies. Who, when and the first lines are
+// in the tooltip of the title.
+function leanTalk() {
+  const count = n => +n > 0 ? [el('span', 'bgx-count', n)] : [];
+  for (const list of $$('.bgx-channel #entry_list, #columnSubjectHomeB .entry-list')) {
+    for (const item of $$(':scope > .item', list)) {
+      const title = $('h2.title a', item), time = $('.time', item);
+      if (!title || !time) continue;
+      const user = $('a[href*="/user/"]', time), about = $('a[href*="/subject/"]', time) || user;
+      const text = $('.content', item);
+      title.title = [time.textContent.replace(/\s+/g, ' ').trim(), text ? text.textContent.trim() : ''].join('\n\n');
+      if (about) { const a = el('a', 'bgx-sub', about.textContent.trim()); a.href = about.href; title.parentNode.after(a); }
+      item.append(...count((time.textContent.match(/(\d+)\s*回复/) || [])[1]));
+    }
+    list.classList.add('bgx-lean');
+  }
+  for (const table of $$('.bgx-channel table.topic_list')) {
+    for (const tr of $$('tr', table)) {
+      const td = $('td', tr), title = td && $('a.l', td), about = td && $('small.feed a', td);
+      if (!title) continue;
+      title.title = [title.title || title.textContent, td.nextElementSibling ? td.nextElementSibling.textContent.replace(/\s+/g, ' ').trim() : ''].join('\n');
+      if (about) { const a = el('a', 'bgx-sub', about.textContent.trim().replace(/^"|"$/g, '')); a.href = about.href; td.append(a); }
+      const n = $('small.grey', td);
+      tr.append(...count(n && (n.textContent.match(/\d+/) || [])[0]));
+    }
+    table.classList.add('bgx-lean');
+  }
+}
+
+// Lists of shows: "12 话 · 2022", not the whole staff. The rest is in the tooltip.
+function shortInfo() {
+  for (const p of $$('ul.browserFull li.item p.info')) {
+    if (p.children.length) continue;
+    const all = p.textContent.replace(/\s+/g, ' ').trim(), parts = all.split(' / ');
+    const eps = parts.find(x => /^\d+\s*[话集卷册回]$/.test(x));
+    const day = parts.find(x => /^(19|20)\d\d(?!\d)/.test(x));
+    const who = parts.find(x => x !== eps && x !== day && x.length < 17);
+    const show = [eps, day && day.slice(0, 4), !eps && who].filter(Boolean).join(' · ');
+    if (!show) continue;
+    p.title = all;
+    p.textContent = show;
+  }
+  for (const h of $$('ul.browserFull li.item h3')) {
+    const a = $('a.l', h), small = $('small', h);
+    if (a && small && !a.title) a.title = small.textContent.trim();
+  }
+}
+
+// A show's page: the first few facts, tags and related works, with a button for the rest
+function shorter(items, keep, place, text, also, inside) {
+  const rest = items.slice(keep);
+  if (rest.length < 3) return;
+  for (const i of rest) i.classList.add('bgx-extra');
+  const b = el('button', 'bgx-more', text);
+  b.type = 'button';
+  b.addEventListener('click', () => {
+    for (const i of rest) i.classList.remove('bgx-extra');
+    b.remove();
+    if (also) also();
+  });
+  if (inside) place.append(b); else place.after(b);
+}
+function shortShow() {
+  const box = $('.infobox_container');
+  if (box && $('#headerSubject.headerHero')) {
+    const inTitle = /^(中文名|话数|放送开始|放送星期)[:：]/;
+    const rows = $$('#infobox > li', box);
+    const first = rows.filter(li => !li.classList.contains('folded') && !inTitle.test(li.textContent.trim())).slice(0, 7);
+    const order = [...first, ...rows.filter(li => !first.includes(li))];
+    const site = $('.infobox_expand', box);
+    if (site) site.classList.add('bgx-extra');
+    shorter(order, first.length, box, '全部资料', () => site && site.classList.remove('bgx-extra'));
+    if (!$('.bgx-extra', $('#infobox'))) site && site.classList.remove('bgx-extra');
+  }
+  const sum = $('#subject_detail #subject_summary');
+  if (sum) {
+    sum.classList.add('bgx-clamp');
+    if (sum.scrollHeight > sum.clientHeight + 4) {
+      const b = el('button', 'bgx-more', '展开简介');
+      b.type = 'button';
+      b.addEventListener('click', () => { sum.classList.remove('bgx-clamp'); b.remove(); });
+      sum.after(b);
+    } else sum.classList.remove('bgx-clamp');
+  }
+  for (const h of $$('#columnSubjectHomeB .subject_section h2')) {
+    if (!h.children.length && /^喜欢 .+大概会喜欢$/s.test(h.textContent.trim())) h.textContent = '喜欢这部的人也喜欢';
+  }
+  const tags = $('#subject_detail .subject_tag_section .inner');
+  if (tags) {
+    for (const a of $$('a.l', tags)) { const n = $('small', a); if (n && $('span', a)) a.title = n.textContent.trim() + ' 人标注'; }
+    shorter($$(':scope > a.l:not(#show_user_tags)', tags), 8, tags, '更多标签', () => { const more = $('#user_tags', tags); if (more) more.style.display = 'contents'; }, true);
+  }
+  for (const list of $$('#columnSubjectHomeB .subject_section ul.browserCoverMedium:not(.crtList, .oneLine, .grid)')) {
+    const across = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+    const items = $$(':scope > li', list);
+    shorter(items, across > 1 ? across * 2 : 16, list, '全部 ' + items.length + ' 个');
+  }
+}
+
 // "/" puts the cursor in the search box
 function searchKey() {
   const box = $('#search_text');
@@ -730,7 +1000,7 @@ function searchKey() {
 
 function ready() {
   root.append(style);                    // after Bangumi's own style sheet, so this one wins
-  for (const part of [showHeader, longRows, nextEpisode, progressBars, featured, today, searchKey]) {
+  for (const part of [showHeader, longRows, nextEpisode, progressBars, featured, today, filterBar, channel, leanTalk, shortInfo, shortShow, searchKey]) {
     try { part(); } catch (e) { console.warn('[Bangumi new look]', part.name, e); }
   }
 }
